@@ -165,7 +165,12 @@ def _create_po_from_upload(user: User, file_storage) -> tuple[PurchaseOrder, str
 
     pdf_bytes = file_storage.read()
     max_bytes = current_app.config["MAX_CONTENT_LENGTH"]
-    extracted = parse_po_pdf(pdf_bytes, max_bytes=max_bytes)
+    extracted = parse_po_pdf(
+        pdf_bytes,
+        max_bytes=max_bytes,
+        allow_ocr=bool(current_app.config.get("OCR_ENABLED", False)),
+        ocr_api_key=str(current_app.config.get("OCR_API_KEY", "helloworld")),
+    )
 
     # Check global PO number duplicate before uploading object to storage (DB constraint still authoritative)
     if extracted.po_number:
@@ -448,7 +453,12 @@ def _reextract_po_from_storage(po: PurchaseOrder) -> tuple[PurchaseOrder, str | 
         raise PDFUploadError("No original PDF is attached to this purchase order.")
 
     pdf_bytes = _storage_service().download_pdf_bytes(po.original_pdf_storage_path)
-    extracted = parse_po_pdf(pdf_bytes, max_bytes=current_app.config["MAX_CONTENT_LENGTH"])
+    extracted = parse_po_pdf(
+        pdf_bytes,
+        max_bytes=current_app.config["MAX_CONTENT_LENGTH"],
+        allow_ocr=bool(current_app.config.get("OCR_ENABLED", False)),
+        ocr_api_key=str(current_app.config.get("OCR_API_KEY", "helloworld")),
+    )
     if not extracted.is_readable:
         return po, extracted.notice or "PDF text layer is unreadable."
 

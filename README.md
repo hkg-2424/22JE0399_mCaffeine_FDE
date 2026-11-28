@@ -13,8 +13,7 @@
 
 - **Core A (Authentication, Authorization, Workflow & Audit History):** Complete. Server-enforced RBAC, IDOR isolation, self-approval block (including dual-role `lead1`), concurrency-safe state transitions (`DRAFT -> SUBMITTED -> APPROVED | REJECTED -> SUBMITTED`), and append-only audit history.
 - **Core B (Persistence, Private Storage, Health, Logging & Deployment Config):** Complete in code (`render.yaml`, `/health`, Supabase Storage REST client, `.env.example`, centralized error handlers & request-ID logging). Public cloud URL requires setting Supabase & Render environment variables per [docs/deployment_guide.md](docs/deployment_guide.md).
-- **Part 1 — PDF Reading:** **Level 1 and Level 2 complete.** Digital PDFs (`<= 5 MB`) have header fields, printed totals, and multi-line wrapped line items extracted via coordinate-aware PyMuPDF parsing into an editable review form with server-side financial validation (`₹1.00` tolerance) and global PO-number duplicate protection. Unreadable/garbled PDFs trigger a clear manual-entry fallback while preserving the original PDF.
-- **Optional OCR:** Intentionally omitted (carries zero screening marks; see Section 6 for how OCR would integrate).
+- **Part 1 — PDF Reading:** **Level 1 and Level 2 complete, plus optional OCR.** Digital PDFs (`<= 5 MB`) have header fields, printed totals, and multi-line wrapped line items extracted via coordinate-aware PyMuPDF parsing into an editable review form with server-side financial validation (`₹1.00` tolerance) and global PO-number duplicate protection. Unreadable/garbled PDFs attempt lightweight OCR (`services/ocr.py`, OCR.space Engine 2) and automatically fall back to a blank manual-entry form if OCR is unavailable or fails, while preserving the original PDF.
 
 ---
 
@@ -90,9 +89,11 @@ All rules live server-side in `services/authorization.py` and `services/workflow
 2. Suspicious non-ASCII / Latin-1 glyph ratio (`> 5%` rejects garbled font encodings like `sample_4_garbled.pdf`).
 3. Alphabetic word count, alphanumeric density (`>= 45%`), and PO domain keyword hits (`>= 2`).
 
-Unreadable/scanned PDFs retain the original file in private storage and open a blank manual-entry form (`extraction_method='manual'`).
-
-**Adding OCR Later:** Render unreadable pages at 300 DPI via `pymupdf.Page.get_pixmap(dpi=300)`, run Tesseract/PaddleOCR in a worker (avoiding Render's 512 MB RAM spike), feed OCR text lines into the existing parser, tag `extraction_method='ocr'`, and enforce the exact same `services/validation.py` checks to catch `0`/`O` or decimal-point misreads.
+Unreadable/scanned PDFs trigger optional lightweight OCR (`services/ocr.py`, enabled via `OCR_ENABLED=true`):
+1. `pymupdf.Page.get_pixmap(dpi=200)` renders up to 2 pages to PNG without adding heavy local ML dependencies to Render's 512 MB RAM container.
+2. `OCR.space` Engine 2 (`isTable=true`) returns tab-delimited text, parsed by `parse_ocr_tab_text()` (`extraction_method='ocr'`).
+3. Every OCR-extracted PO still enters as `DRAFT` and goes through `services/validation.py` (`qty * unit_price = line_total`, `sum(lines) = document_total` within `₹1.00`, and DB duplicate protection) to catch digit misreads (`0`/`O`, decimal-point shifts).
+4. **Fallback & Limitations:** If OCR is disabled, rate-limited, times out, or returns unreadable text, the system safely falls back to `extraction_method='manual'` with a blank editable form and preserved original PDF. Note that external OCR sends scanned supplier pages over HTTPS to OCR.space (for strict zero-egress compliance, deploy a private OCR worker).
 
 ---
 
@@ -113,7 +114,7 @@ gunicorn --bind 0.0.0.0:5000 "app:create_app()"
 ```
 
 - **Libraries & Starter Templates:** Built from scratch (no starter template) using Flask 3.1, SQLAlchemy 2.1, `psycopg2-binary`, `bcrypt`, `Flask-WTF`, `PyMuPDF`, `httpx`, `gunicorn`, `pytest`, React 19 + Vite + TypeScript, Tailwind CSS v4, Radix/shadcn-pattern UI primitives, Lucide React, and Sonner (supporting Light, Dark, and System themes).
-- **Testing Summary:** Automated `pytest` suite (`32` tests in `tests/`) covers auth, CSRF, RBAC/IDOR, self-approval, atomic concurrency, validation, `₹1.00` tolerance, `/health` DB failure (`503`), React SPA asset serving, `/api/pos/<id>/reextract`, all 4 reference PDFs, and independently generated synthetic PDFs.
+- **Testing Summary:** Automated `pytest` suite (`36` local unit/integration tests + `5` live E2E tests in `tests/`) covers auth, CSRF (including HTTPS `X-CSRFToken`), RBAC/IDOR, self-approval, atomic concurrency, validation, `₹1.00` tolerance, `/health` DB failure (`503`), React SPA asset serving, `/api/pos/<id>/reextract`, optional OCR + fallback + validation, all 4 reference PDFs, and independently generated synthetic PDFs. GitHub Actions CI runs `pytest` and `vite build` on every push to `main` (`.github/workflows/ci.yml`).
 
 ---
 

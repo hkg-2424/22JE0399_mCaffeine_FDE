@@ -444,7 +444,13 @@ def _extract_line_items(rows: list[list[tuple]]) -> list[ParsedLineItem]:
     return items
 
 
-def parse_po_pdf(pdf_bytes: bytes, max_bytes: int = 5 * 1024 * 1024) -> PDFExtractionResult:
+def parse_po_pdf(
+    pdf_bytes: bytes,
+    max_bytes: int = 5 * 1024 * 1024,
+    *,
+    allow_ocr: bool = False,
+    ocr_api_key: str = "helloworld",
+) -> PDFExtractionResult:
     """Validate and extract PO header and line items from an uploaded PDF."""
     doc = validate_and_open_pdf(pdf_bytes, max_bytes=max_bytes)
     try:
@@ -453,6 +459,35 @@ def parse_po_pdf(pdf_bytes: bytes, max_bytes: int = 5 * 1024 * 1024) -> PDFExtra
         is_readable, notice = assess_text_readability(full_text)
 
         if not is_readable:
+            if allow_ocr:
+                from services.ocr import ocr_pdf_pages_to_text, parse_ocr_tab_text
+
+                ocr_text = ocr_pdf_pages_to_text(doc, api_key=ocr_api_key)
+                if ocr_text:
+                    ocr_ok, _ = assess_text_readability(ocr_text)
+                    if ocr_ok:
+                        parsed = parse_ocr_tab_text(ocr_text)
+                        ocr_items = [
+                            ParsedLineItem(
+                                sku=it["sku"],
+                                description=it["description"],
+                                quantity=it["quantity"],
+                                unit_price_paise=it["unit_price_paise"],
+                                line_total_paise=it["line_total_paise"],
+                            )
+                            for it in parsed["line_items"]
+                        ]
+                        return PDFExtractionResult(
+                            is_readable=True,
+                            extraction_method="ocr",
+                            notice="Extracted via OCR from a scanned or garbled-text PDF. Please verify all numbers carefully against the original document.",
+                            po_number=parsed["po_number"],
+                            po_date=parsed["po_date"],
+                            vendor_name=parsed["vendor_name"],
+                            document_total_paise=parsed["document_total_paise"],
+                            line_items=ocr_items,
+                        )
+
             return PDFExtractionResult(
                 is_readable=False,
                 extraction_method="manual",

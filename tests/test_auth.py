@@ -101,3 +101,10 @@ def test_csrf_works_over_https_without_referer_when_token_valid(app):
         headers={"X-Forwarded-Proto": "https", "X-CSRFToken": token},
     )
     assert ok.status_code == 200
+    # Tampered/invalid X-CSRFToken over HTTPS is still rejected (400)
+    tampered = c.post(
+        "/api/pos",
+        json={"po_number": "PO-TAMPER"},
+        headers={"X-Forwarded-Proto": "https", "X-CSRFToken": "invalid-token-123"},
+    )
+    assert tampered.status_code == 400

@@ -192,6 +192,22 @@ def parse_quantity(raw: Any) -> Decimal | None:
     return dec
 
 
+def format_quantity(value: Decimal | int | str | None) -> str:
+    """Format Decimal quantity cleanly without scientific notation (avoids 5E+2)."""
+    if value is None:
+        return ""
+    try:
+        dec = value if isinstance(value, Decimal) else Decimal(str(value))
+    except InvalidOperation:
+        return str(value)
+    if not dec.is_finite():
+        return ""
+    text = f"{dec:f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
+
+
 def paise_to_inr_str(paise: int | None) -> str:
     """Format integer paise as decimal string (e.g., 124500.00)."""
     if paise is None:

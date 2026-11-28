@@ -20,7 +20,13 @@ from routes.auth import auth_bp
 from routes.health import health_bp
 from routes.purchase_orders import po_bp
 from services.authorization import AuthorizationError, load_current_user
-from services.validation import format_date_ddmmyyyy, format_inr, format_timestamp_ist, paise_to_inr_str
+from services.validation import (
+    format_date_ddmmyyyy,
+    format_inr,
+    format_quantity,
+    format_timestamp_ist,
+    paise_to_inr_str,
+)
 
 csrf = CSRFProtect()
 
@@ -103,6 +109,7 @@ def create_app(config_object: type[Config] | Config = Config, auto_init_db: bool
     app.jinja_env.filters["ist"] = format_timestamp_ist
     app.jinja_env.filters["inr"] = format_inr
     app.jinja_env.filters["inr_plain"] = paise_to_inr_str
+    app.jinja_env.filters["qty"] = format_quantity
 
     @app.before_request
     def _before_request() -> None:

@@ -144,3 +144,71 @@ def test_concurrent_edit_cannot_modify_locked_po(app):
     assert edit_code in (200, 409)
     # Once submitted, subsequent edit is always blocked with 409
     assert api_patch(c1, f"/api/pos/{po_id}", {"vendor_name": "Late Edit"}).status_code == 409
+
+
+def test_review_page_renders_plain_quantity_not_scientific_notation_and_preserves_on_save(app):
+    from decimal import Decimal
+    from pathlib import Path
+    from services.validation import format_quantity
+
+    assert format_quantity(Decimal("500.000")) == "500"
+    assert format_quantity(Decimal("1200.000")) == "1200"
+    assert format_quantity(Decimal("2.500")) == "2.5"
+
+    ref_sample1 = Path(__file__).resolve().parent.parent / "reference" / "sample_1_digital.pdf"
+    if not ref_sample1.exists():
+        return
+
+    c1 = app.test_client()
+    login_page = c1.get("/login")
+    csrf = _extract_html_csrf(login_page.data)
+    c1.post(
+        "/login",
+        data={"csrf_token": csrf, "username": "creator1", "password": TestingConfig.DEMO_CREATOR1_PASSWORD},
+        follow_redirects=True,
+    )
+
+    dash = c1.get("/dashboard")
+    csrf = _extract_html_csrf(dash.data)
+    review = c1.post(
+        "/pos/upload",
+        data={"csrf_token": csrf, "file": (io.BytesIO(ref_sample1.read_bytes()), "sample_1_digital.pdf")},
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert review.status_code == 200
+    assert b"5E+2" not in review.data
+    assert b'value="500"' in review.data
+    assert b"All financial checks passed" in review.data
+
+    # Extract actual rendered form inputs and save draft — quantities must stay intact
+    m_id = re.search(rb'action="/pos/(\d+)/save"', review.data)
+    assert m_id
+    po_id = int(m_id.group(1))
+    csrf = _extract_html_csrf(review.data)
+    qtys = [m.decode() for m in re.findall(rb'name="item_quantity\[\]"\s+value="([^"]*)"', review.data)]
+    skus = [m.decode() for m in re.findall(rb'name="item_sku\[\]"\s+value="([^"]*)"', review.data)]
+    descs = [m.decode() for m in re.findall(rb'name="item_description\[\]"\s+value="([^"]*)"', review.data)]
+    units = [m.decode() for m in re.findall(rb'name="item_unit_price\[\]"\s+value="([^"]*)"', review.data)]
+    totals = [m.decode() for m in re.findall(rb'name="item_line_total\[\]"\s+value="([^"]*)"', review.data)]
+    assert qtys == ["500", "300", "200", "150", "400"]
+
+    saved = c1.post(
+        f"/pos/{po_id}/save",
+        data={
+            "csrf_token": csrf,
+            "action": "submit",
+            "po_number": "PO-2026-001",
+            "po_date": "15-11-2026",
+            "vendor_name": "ABC Industries",
+            "document_total": "254200.00",
+            "item_sku[]": skus,
+            "item_description[]": descs,
+            "item_quantity[]": qtys,
+            "item_unit_price[]": units,
+            "item_line_total[]": totals,
+        },
+        follow_redirects=True,
+    )
+    assert saved.status_code == 200
+    assert b"SUBMITTED" in saved.data

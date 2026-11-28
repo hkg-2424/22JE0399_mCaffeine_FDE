@@ -103,7 +103,7 @@
             <tr>
               <td>{{ li.sku or "—" }}</td>
               <td>{{ li.description }}</td>
-              <td class="text-end">{{ li.quantity.normalize() }}</td>
+              <td class="text-end">{{ li.quantity|qty }}</td>
               <td class="text-end">{{ li.unit_price_paise|inr }}</td>
               <td class="text-end fw-medium">{{ li.line_total_paise|inr }}</td>
             </tr>

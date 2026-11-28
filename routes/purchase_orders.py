@@ -17,7 +17,7 @@ from flask import (
     request,
     url_for,
 )
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
@@ -431,6 +431,59 @@ def save_po_page(po_id: int):
     except ValidationException as exc:
         flash(exc.message, "danger")
         return redirect(url_for("po.review_po_page", po_id=po_id))
+
+
+@po_bp.post("/pos/<int:po_id>/reextract")
+@login_required_page
+def reextract_po_page(po_id: int):
+    """Re-parse the stored original PDF to refresh extracted header & line items."""
+    po = get_authorized_po_for_creator_mutation(g.current_user, po_id)
+    if not po.original_pdf_storage_path:
+        flash("No original PDF is attached to this purchase order.", "warning")
+        return redirect(url_for("po.review_po_page", po_id=po_id))
+
+    try:
+        pdf_bytes = _storage_service().download_pdf_bytes(po.original_pdf_storage_path)
+        extracted = parse_po_pdf(pdf_bytes, max_bytes=current_app.config["MAX_CONTENT_LENGTH"])
+    except (PDFUploadError, StorageError) as exc:
+        flash(str(exc), "danger")
+        return redirect(url_for("po.review_po_page", po_id=po_id))
+
+    if not extracted.is_readable:
+        flash(extracted.notice or "PDF text layer is unreadable.", "warning")
+        return redirect(url_for("po.review_po_page", po_id=po_id))
+
+    try:
+        po.po_number = extracted.po_number or po.po_number
+        po.po_date = extracted.po_date or po.po_date
+        po.vendor_name = extracted.vendor_name or po.vendor_name
+        po.document_total_paise = (
+            extracted.document_total_paise
+            if extracted.document_total_paise is not None
+            else po.document_total_paise
+        )
+        po.extraction_method = extracted.extraction_method
+        po.updated_at = utc_now()
+        db.session.execute(delete(POLineItem).where(POLineItem.po_id == po.id))
+        for idx, item in enumerate(extracted.line_items, start=1):
+            db.session.add(
+                POLineItem(
+                    po_id=po.id,
+                    position=idx,
+                    sku=item.sku,
+                    description=item.description or "",
+                    quantity=item.quantity if item.quantity is not None else Decimal("0"),
+                    unit_price_paise=item.unit_price_paise if item.unit_price_paise is not None else 0,
+                    line_total_paise=item.line_total_paise if item.line_total_paise is not None else 0,
+                )
+            )
+        db.session.commit()
+        flash("Re-extracted header and line items from the original PDF.", "success")
+    except IntegrityError:
+        db.session.rollback()
+        flash("Re-extracted PO number conflicts with an existing PO.", "danger")
+
+    return redirect(url_for("po.review_po_page", po_id=po_id))
 
 
 @po_bp.get("/pos/<int:po_id>")

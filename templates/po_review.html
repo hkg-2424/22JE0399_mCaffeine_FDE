@@ -15,6 +15,12 @@
     </div>
   </div>
   <div class="d-flex gap-2">
+    {% if po.original_pdf_storage_path %}
+    <form method="post" action="{{ url_for('po.reextract_po_page', po_id=po.id) }}" class="m-0">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-outline-primary btn-sm">Re-extract from PDF</button>
+    </form>
+    {% endif %}
     <a href="{{ url_for('po.detail_po_page', po_id=po.id) }}" class="btn btn-outline-secondary btn-sm">View Detail &amp; Audit History</a>
   </div>
 </div>
@@ -113,11 +119,12 @@
         <table class="table table-sm align-middle">
           <thead>
             <tr>
-              <th style="width: 14%;">SKU</th>
-              <th style="width: 34%;">Description</th>
-              <th style="width: 14%;" class="text-end">Qty</th>
-              <th style="width: 16%;" class="text-end">Unit Price (₹)</th>
-              <th style="width: 17%;" class="text-end">Line Total (₹)</th>
+              <th style="width: 12%;">SKU</th>
+              <th style="width: 28%;">Description</th>
+              <th style="width: 11%;" class="text-end">Qty</th>
+              <th style="width: 14%;" class="text-end">Unit Price (₹)</th>
+              <th style="width: 15%;" class="text-end">Line Total (₹)</th>
+              <th style="width: 15%;" class="text-end">Row Check (Qty×Unit)</th>
               <th style="width: 5%;"></th>
             </tr>
           </thead>
@@ -127,16 +134,28 @@
               <tr class="line-item-row {% if lr and not lr.valid %}table-danger{% endif %}">
                 <td><input type="text" name="item_sku[]" value="{{ li.sku or '' }}" class="form-control form-control-sm"></td>
                 <td><input type="text" name="item_description[]" value="{{ li.description }}" class="form-control form-control-sm" required></td>
-                <td><input type="text" name="item_quantity[]" value="{{ li.quantity.normalize() if li.quantity else 0 }}" class="form-control form-control-sm text-end calc-trigger" required></td>
+                <td><input type="text" name="item_quantity[]" value="{{ li.quantity|qty }}" class="form-control form-control-sm text-end calc-trigger" required></td>
                 <td><input type="text" name="item_unit_price[]" value="{{ li.unit_price_paise|inr_plain }}" class="form-control form-control-sm text-end calc-trigger" required></td>
                 <td><input type="text" name="item_line_total[]" value="{{ li.line_total_paise|inr_plain }}" class="form-control form-control-sm text-end calc-trigger" required></td>
+                <td class="text-end small row-check-cell">
+                  {% if lr and lr.computed_line_total_paise is not none %}
+                    <div class="fw-medium">{{ lr.computed_line_total_paise|inr }}</div>
+                    {% if lr.valid %}
+                      <span class="badge bg-success">OK</span>
+                    {% else %}
+                      <span class="badge bg-danger">Check</span>
+                    {% endif %}
+                  {% else %}
+                    <span class="badge bg-danger">Invalid</span>
+                  {% endif %}
+                </td>
                 <td class="text-center">
                   <button type="button" class="btn btn-sm btn-outline-danger remove-row-btn" title="Remove row">&times;</button>
                 </td>
               </tr>
               {% if lr and not lr.valid %}
-              <tr class="table-danger">
-                <td colspan="6" class="small text-danger py-1">{{ lr.errors|join(" ") }}</td>
+              <tr class="table-danger server-row-error">
+                <td colspan="7" class="small text-danger py-1">{{ lr.errors|join(" ") }}</td>
               </tr>
               {% endif %}
             {% endfor %}
@@ -148,7 +167,7 @@
         <div class="row text-center g-2">
           <div class="col-md-4">
             <div class="small text-muted">Printed Total</div>
-            <div class="fw-bold">{{ report.printed_total_paise|inr }}</div>
+            <div id="client-printed-total" class="fw-bold">{{ report.printed_total_paise|inr }}</div>
           </div>
           <div class="col-md-4">
             <div class="small text-muted">Calculated Line Sum</div>
@@ -158,11 +177,12 @@
           </div>
           <div class="col-md-4">
             <div class="small text-muted">Discrepancy</div>
-            <div class="fw-bold {% if report.totals_match == False %}text-danger{% elif report.totals_match %}text-success{% endif %}">
+            <div id="client-discrepancy" class="fw-bold {% if report.totals_match == False %}text-danger{% elif report.totals_match %}text-success{% endif %}">
               {% if report.discrepancy_paise is not none %}{{ report.discrepancy_paise|inr }}{% else %}—{% endif %}
             </div>
           </div>
         </div>
+        <div id="client-validation-banner" class="small text-danger text-center mt-2 d-none"></div>
       </div>
 
       <div class="mb-3">

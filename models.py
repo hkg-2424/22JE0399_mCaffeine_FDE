@@ -123,6 +123,8 @@ class PurchaseOrder(Base):
     original_pdf_storage_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
     original_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     extraction_method: Mapped[str] = mapped_column(String(32), nullable=False, default="manual")
+    ocr_cached_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ocr_cached_words_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deleted_by_id: Mapped[int | None] = mapped_column(

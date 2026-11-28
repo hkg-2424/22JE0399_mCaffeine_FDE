@@ -32,8 +32,8 @@ from services.authorization import (
     login_required_page,
     require_creator_role,
 )
+from services.llm_extractor import DEFAULT_NVIDIA_TEXT_LLM_MODEL
 from services.ocr_service import (
-    DEFAULT_NVIDIA_VLM_MODEL,
     DEFAULT_OCR_TIMEOUT_SECONDS,
     is_nvidia_ocr_configured,
 )
@@ -73,6 +73,7 @@ def _storage_service() -> StorageService:
 _EXTRACTION_METHOD_LABELS = {
     "text_layer": "Text Layer — PyMuPDF",
     "nvidia_ocr": "AI OCR — NVIDIA Nemotron",
+    "nvidia_ocr_llm": "AI OCR + LLM — NVIDIA Nemotron",
     "ocr": "AI OCR — NVIDIA Nemotron",
     "manual": "Manual Entry",
 }
@@ -108,6 +109,7 @@ def serialize_po(po: PurchaseOrder, viewer: User | None = None) -> dict[str, Any
             po.extraction_method, po.extraction_method
         ),
         "ocr_configured": is_nvidia_ocr_configured(current_app.config),
+        "has_cached_ocr": bool(po.ocr_cached_text),
         "extracted_json": {
             "po_number": po.po_number,
             "po_date": format_date_ddmmyyyy(po.po_date) or None,
@@ -509,14 +511,10 @@ def _reextract_po_from_storage(po: PurchaseOrder) -> tuple[PurchaseOrder, str | 
         return po, extracted.notice or "PDF text layer is unreadable."
 
     try:
-        po.po_number = extracted.po_number or po.po_number
-        po.po_date = extracted.po_date or po.po_date
-        po.vendor_name = extracted.vendor_name or po.vendor_name
-        po.document_total_paise = (
-            extracted.document_total_paise
-            if extracted.document_total_paise is not None
-            else po.document_total_paise
-        )
+        po.po_number = extracted.po_number
+        po.po_date = extracted.po_date
+        po.vendor_name = extracted.vendor_name
+        po.document_total_paise = extracted.document_total_paise
         po.extraction_method = extracted.extraction_method
         po.updated_at = utc_now()
         db.session.execute(delete(POLineItem).where(POLineItem.po_id == po.id))
@@ -839,9 +837,13 @@ def api_run_nvidia_ocr(po_id: int):
                     "NVIDIA_OCR_TIMEOUT_SECONDS", DEFAULT_OCR_TIMEOUT_SECONDS
                 )
             ),
-            vlm_model=str(
-                current_app.config.get("NVIDIA_VLM_MODEL") or DEFAULT_NVIDIA_VLM_MODEL
+            llm_enabled=bool(current_app.config.get("NVIDIA_LLM_ENABLED", True)),
+            llm_model=str(
+                current_app.config.get("NVIDIA_LLM_MODEL") or DEFAULT_NVIDIA_TEXT_LLM_MODEL
             ),
+            cached_ocr_text=po.ocr_cached_text,
+            cached_ocr_words_json=po.ocr_cached_words_json,
+            force_rescan=bool(data.get("force_rescan", False)),
         )
     except PDFUploadError as exc:
         return jsonify({"error": str(exc)}), 400
@@ -861,11 +863,21 @@ def api_run_nvidia_ocr(po_id: int):
             400,
         )
 
+    # Persist extracted raw OCR layout securely so retries do not repeat external image OCR
+    if extracted.cached_ocr_text and not extracted.used_cached_ocr:
+        po.ocr_cached_text = extracted.cached_ocr_text
+        po.ocr_cached_words_json = extracted.cached_ocr_words_json
+
     if not extracted.is_readable:
+        if extracted.cached_ocr_text and not extracted.used_cached_ocr:
+            po.updated_at = utc_now()
+            db.session.commit()
         refreshed = get_authorized_po_for_view(g.current_user, po.id)
         payload = serialize_po(refreshed, g.current_user)
         payload["ocr_succeeded"] = False
         payload["fallback_to_manual"] = True
+        payload["used_cached_ocr"] = extracted.used_cached_ocr
+        payload["llm_invoked"] = extracted.llm_invoked
         if extracted.notice:
             payload["notice"] = extracted.notice
         return jsonify(payload), 200
@@ -878,6 +890,9 @@ def api_run_nvidia_ocr(po_id: int):
             )
         ).scalar_one_or_none()
         if duplicate_id is not None:
+            if extracted.cached_ocr_text and not extracted.used_cached_ocr:
+                po.updated_at = utc_now()
+                db.session.commit()
             return (
                 jsonify(
                     {
@@ -890,14 +905,10 @@ def api_run_nvidia_ocr(po_id: int):
             )
 
     try:
-        po.po_number = extracted.po_number or po.po_number
-        po.po_date = extracted.po_date or po.po_date
-        po.vendor_name = extracted.vendor_name or po.vendor_name
-        po.document_total_paise = (
-            extracted.document_total_paise
-            if extracted.document_total_paise is not None
-            else po.document_total_paise
-        )
+        po.po_number = extracted.po_number
+        po.po_date = extracted.po_date
+        po.vendor_name = extracted.vendor_name
+        po.document_total_paise = extracted.document_total_paise
         po.extraction_method = extracted.extraction_method
         po.updated_at = utc_now()
         db.session.execute(delete(POLineItem).where(POLineItem.po_id == po.id))
@@ -931,6 +942,8 @@ def api_run_nvidia_ocr(po_id: int):
     payload = serialize_po(refreshed, g.current_user)
     payload["ocr_succeeded"] = True
     payload["fallback_to_manual"] = False
+    payload["used_cached_ocr"] = extracted.used_cached_ocr
+    payload["llm_invoked"] = extracted.llm_invoked
     if extracted.ocr_json is not None:
         payload["ocr_json"] = extracted.ocr_json
     if extracted.notice:

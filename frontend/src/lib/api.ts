@@ -140,15 +140,17 @@ export const api = {
     }),
   reextractPO: (id: number) =>
     request<PurchaseOrder>(`/api/pos/${id}/reextract`, { method: "POST" }),
-  runNvidiaOcr: (id: number) =>
+  runNvidiaOcr: (id: number, forceRescan = false) =>
     request<
       PurchaseOrder & {
         ocr_succeeded?: boolean;
         fallback_to_manual?: boolean;
+        used_cached_ocr?: boolean;
+        llm_invoked?: boolean;
       }
     >(`/api/pos/${id}/ocr`, {
       method: "POST",
-      body: JSON.stringify({ consent: true }),
+      body: JSON.stringify({ consent: true, force_rescan: forceRescan }),
     }),
   submitPO: (id: number, remark?: string) =>
     request<PurchaseOrder>(`/api/pos/${id}/submit`, {
@@ -278,6 +280,8 @@ export function formatExtractionMethod(
     case "nvidia_ocr":
     case "ocr":
       return "AI OCR — NVIDIA Nemotron";
+    case "nvidia_ocr_llm":
+      return "AI OCR + LLM — NVIDIA Nemotron";
     case "manual":
       return "Manual Entry";
     default:

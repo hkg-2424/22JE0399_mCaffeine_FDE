@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
     original_pdf_storage_path VARCHAR(512),
     original_filename VARCHAR(255),
     extraction_method VARCHAR(32) NOT NULL DEFAULT 'manual',
+    ocr_cached_text TEXT,
+    ocr_cached_words_json TEXT,
     is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
     deleted_at TIMESTAMPTZ,
     deleted_by_id INTEGER REFERENCES users(id) ON DELETE RESTRICT,

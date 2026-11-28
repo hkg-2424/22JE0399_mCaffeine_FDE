@@ -162,6 +162,7 @@ export interface PurchaseOrder {
   extraction_method: string;
   extraction_method_label?: string;
   ocr_configured?: boolean;
+  has_cached_ocr?: boolean;
   extracted_json?: ExtractedJSONPayload;
   ocr_json?: ExtractedJSONPayload;
   created_at: string | null;

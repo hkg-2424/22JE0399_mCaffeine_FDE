@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -59,7 +61,7 @@ class ParsedLineItem:
 @dataclass
 class PDFExtractionResult:
     is_readable: bool
-    extraction_method: str  # 'text_layer', 'nvidia_ocr', or 'manual'
+    extraction_method: str  # 'text_layer', 'nvidia_ocr', 'nvidia_ocr_llm', or 'manual'
     notice: str | None = None
     po_number: str | None = None
     po_date: date | None = None
@@ -68,6 +70,10 @@ class PDFExtractionResult:
     line_items: list[ParsedLineItem] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     ocr_json: dict[str, Any] | None = None
+    cached_ocr_text: str | None = None
+    cached_ocr_words_json: str | None = None
+    used_cached_ocr: bool = False
+    llm_invoked: bool = False
 
 
 def validate_and_open_pdf(pdf_bytes: bytes, max_bytes: int) -> pymupdf.Document:
@@ -526,33 +532,134 @@ def parse_po_pdf(
         doc.close()
 
 
+def _build_canonical_ocr_json(
+    *,
+    po_number: str | None,
+    po_date: date | None,
+    vendor_name: str | None,
+    document_total_paise: int | None,
+    line_items: list[ParsedLineItem],
+) -> dict[str, Any]:
+    return {
+        "po_number": po_number,
+        "po_date": po_date.strftime("%d-%m-%Y") if po_date else None,
+        "vendor_name": vendor_name,
+        "line_items": [
+            {
+                "sku": it.sku,
+                "description": it.description,
+                "item_name": it.description,
+                "quantity": float(it.quantity) if it.quantity is not None else None,
+                "count": float(it.quantity) if it.quantity is not None else None,
+                "unit_price": (
+                    round(it.unit_price_paise / 100.0, 2)
+                    if it.unit_price_paise is not None
+                    else None
+                ),
+                "line_total": (
+                    round(it.line_total_paise / 100.0, 2)
+                    if it.line_total_paise is not None
+                    else None
+                ),
+            }
+            for it in line_items
+        ],
+        "document_total": (
+            round(document_total_paise / 100.0, 2)
+            if document_total_paise is not None
+            else None
+        ),
+    }
+
+
+def render_page_words_as_layout_text(page_words: list[list[tuple]]) -> str:
+    """Reconstruct column-aligned reading-order text from word tuples for deterministic/LLM parsing."""
+    lines: list[str] = []
+    for words in page_words:
+        for row in _cluster_words_into_rows(words):
+            segs = _split_row_segments(row, gap_threshold=18.0)
+            row_line = "  |  ".join(s["text"] for s in segs if s["text"]).strip()
+            if row_line:
+                lines.append(row_line)
+    return "\n".join(lines).strip()
+
+
+def _is_complete_po_extraction(
+    header: dict[str, Any], items: list[ParsedLineItem]
+) -> bool:
+    """Return True when deterministic parsing found header, total, AND valid line items."""
+    if not (
+        header.get("po_number")
+        and header.get("po_date")
+        and header.get("vendor_name")
+        and header.get("document_total_paise") is not None
+        and items
+    ):
+        return False
+    return any(
+        bool(it.description)
+        and it.quantity is not None
+        and it.unit_price_paise is not None
+        and it.line_total_paise is not None
+        for it in items
+    )
+
+
+def _deserialize_cached_page_words(words_json: str | None) -> list[list[tuple]] | None:
+    if not words_json:
+        return None
+    try:
+        raw = json.loads(words_json)
+    except ValueError:
+        return None
+    if not isinstance(raw, list):
+        return None
+    pages: list[list[tuple]] = []
+    for page in raw:
+        if not isinstance(page, list):
+            return None
+        tuples: list[tuple] = []
+        for w in page:
+            if isinstance(w, (list, tuple)) and len(w) >= 5:
+                tuples.append(tuple(w))
+        pages.append(tuples)
+    return pages
+
+
 def extract_po_with_nvidia_ocr(
     pdf_bytes: bytes,
     *,
     max_bytes: int = 5 * 1024 * 1024,
     api_key: str,
     enabled: bool,
-    timeout_seconds: float = 25.0,
-    vlm_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    timeout_seconds: float = 22.0,
+    llm_enabled: bool = True,
+    llm_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b",
+    cached_ocr_text: str | None = None,
+    cached_ocr_words_json: str | None = None,
+    force_rescan: bool = False,
 ) -> PDFExtractionResult:
-    """Stage 2: Consented NVIDIA OCR fallback when PyMuPDF text is unusable or structurally incomplete."""
-    from services.ocr_service import run_nvidia_ocr_on_document
+    """Stages 2 -> 3 -> 4: NVIDIA OCR -> deterministic parser -> secondary text LLM fallback."""
+    from services.llm_extractor import structure_ocr_text_with_llm
+    from services.ocr_service import (
+        MAX_WALL_CLOCK_OCR_SECONDS,
+        run_nvidia_ocr_on_document,
+    )
 
     doc = validate_and_open_pdf(pdf_bytes, max_bytes=max_bytes)
     try:
+        # Stage 1 guard: never invoke external models if PyMuPDF already extracted complete PO data
         full_text_parts = [page.get_text("text") or "" for page in doc]
         full_text = "\n".join(full_text_parts)
         is_readable, _ = assess_text_readability(full_text)
         if is_readable:
             page_words = [page.get_text("words") for page in doc]
             header, all_items, warnings = _extract_structured_po_from_page_words(page_words)
-            # Only refuse OCR when PyMuPDF already extracted complete structured header + items
-            has_complete_extraction = bool(
+            if bool(
                 header["po_number"]
                 and header["document_total_paise"] is not None
                 and len(all_items) > 0
-            )
-            if has_complete_extraction:
+            ):
                 return PDFExtractionResult(
                     is_readable=True,
                     extraction_method="text_layer",
@@ -565,24 +672,85 @@ def extract_po_with_nvidia_ocr(
                     warnings=warnings,
                 )
 
-        ocr_outcome = run_nvidia_ocr_on_document(
-            doc,
-            api_key=api_key,
-            enabled=enabled,
-            timeout_seconds=timeout_seconds,
-            vlm_model=vlm_model,
+        wall_budget = min(max(float(timeout_seconds), 4.0), MAX_WALL_CLOCK_OCR_SECONDS)
+        deadline = time.monotonic() + wall_budget
+
+        # Stage 2: Reuse cached OCR if present unless force_rescan=True; otherwise call NVIDIA OCR
+        ocr_page_words = (
+            _deserialize_cached_page_words(cached_ocr_words_json)
+            if (cached_ocr_text and not force_rescan)
+            else None
         )
-        if not ocr_outcome.succeeded:
+        if cached_ocr_text and not force_rescan and ocr_page_words is not None:
+            layout_text = cached_ocr_text
+            words_json_str = cached_ocr_words_json
+            used_cache = True
+        else:
+            ocr_outcome = run_nvidia_ocr_on_document(
+                doc,
+                api_key=api_key,
+                enabled=enabled,
+                timeout_seconds=timeout_seconds,
+                deadline=deadline,
+            )
+            if not ocr_outcome.succeeded:
+                return PDFExtractionResult(
+                    is_readable=False,
+                    extraction_method="manual",
+                    notice=ocr_outcome.user_message,
+                )
+            ocr_page_words = ocr_outcome.page_words
+            layout_text = (
+                render_page_words_as_layout_text(ocr_page_words)
+                or ocr_outcome.full_text
+            )
+            words_json_str = json.dumps(ocr_page_words)
+            used_cache = False
+
+        # Stage 3: Deterministic parsing on NVIDIA OCR output
+        det_readable, _det_notice = assess_text_readability(layout_text)
+        det_header, det_items, det_warnings = _extract_structured_po_from_page_words(
+            ocr_page_words or []
+        )
+
+        if det_readable and _is_complete_po_extraction(det_header, det_items):
             return PDFExtractionResult(
-                is_readable=False,
-                extraction_method="manual",
-                notice=ocr_outcome.user_message,
+                is_readable=True,
+                extraction_method="nvidia_ocr",
+                notice=(
+                    "Extracted via NVIDIA OCR + deterministic table parser. All fields and "
+                    "item counts remain editable below — verify before submitting."
+                ),
+                po_number=det_header["po_number"],
+                po_date=det_header["po_date"],
+                vendor_name=det_header["vendor_name"],
+                document_total_paise=det_header["document_total_paise"],
+                line_items=det_items,
+                warnings=det_warnings,
+                ocr_json=_build_canonical_ocr_json(
+                    po_number=det_header["po_number"],
+                    po_date=det_header["po_date"],
+                    vendor_name=det_header["vendor_name"],
+                    document_total_paise=det_header["document_total_paise"],
+                    line_items=det_items,
+                ),
+                cached_ocr_text=layout_text,
+                cached_ocr_words_json=words_json_str,
+                used_cached_ocr=used_cache,
+                llm_invoked=False,
             )
 
-        # Stage 2A path: Direct prompted JSON from NVIDIA VLM (already normalized via validation helpers)
-        if ocr_outcome.structured_data is not None:
-            sd = ocr_outcome.structured_data
-            items = [
+        # Stage 4: Secondary text LLM structured extraction ONLY when deterministic OCR parsing was incomplete
+        llm_outcome = structure_ocr_text_with_llm(
+            layout_text,
+            api_key=api_key,
+            enabled=llm_enabled,
+            model=llm_model,
+            deadline=deadline,
+        )
+        if llm_outcome.succeeded and llm_outcome.structured_data is not None:
+            sd = llm_outcome.structured_data
+            llm_items = [
                 ParsedLineItem(
                     sku=it["sku"],
                     description=it["description"],
@@ -604,77 +772,69 @@ def extract_po_with_nvidia_ocr(
 
             return PDFExtractionResult(
                 is_readable=True,
-                extraction_method="nvidia_ocr",
+                extraction_method="nvidia_ocr_llm",
                 notice=(
-                    "Extracted as structured JSON via NVIDIA AI OCR. All header fields and "
-                    "item counts remain fully editable below before saving or submitting."
+                    "Extracted via NVIDIA OCR + secondary AI JSON structuring. Verify all "
+                    "fields and line items carefully before saving or submitting."
                 ),
                 po_number=sd["po_number"],
                 po_date=sd["po_date"],
                 vendor_name=sd["vendor_name"],
                 document_total_paise=sd["document_total_paise"],
-                line_items=items,
+                line_items=llm_items,
                 warnings=warnings,
-                ocr_json=ocr_outcome.ocr_json,
+                ocr_json=llm_outcome.po_json,
+                cached_ocr_text=layout_text,
+                cached_ocr_words_json=words_json_str,
+                used_cached_ocr=used_cache,
+                llm_invoked=True,
             )
 
-        # Stage 2B path: CV bounding-box detections -> PyMuPDF layout row/table parser
-        ocr_readable, _ocr_notice = assess_text_readability(ocr_outcome.full_text)
-        if not ocr_readable:
-            return PDFExtractionResult(
-                is_readable=False,
-                extraction_method="manual",
-                notice=(
-                    "NVIDIA OCR could not extract recognizable purchase order fields from "
-                    "this document. The original PDF is preserved — please enter details manually."
-                ),
-            )
-
-        header, all_items, warnings = _extract_structured_po_from_page_words(
-            ocr_outcome.page_words
+        # If Stage 4 LLM failed/disabled/malformed, keep partial Stage 3 deterministic fields if usable
+        has_partial_det = bool(
+            det_readable
+            and (det_header["po_number"] or det_header["vendor_name"] or len(det_items) > 0)
         )
-        canonical_json = {
-            "po_number": header["po_number"],
-            "po_date": header["po_date"].strftime("%d-%m-%Y") if header["po_date"] else None,
-            "vendor_name": header["vendor_name"],
-            "document_total": (
-                round(header["document_total_paise"] / 100.0, 2)
-                if header["document_total_paise"] is not None
-                else None
-            ),
-            "line_items": [
-                {
-                    "sku": it.sku,
-                    "item_name": it.description,
-                    "count": float(it.quantity) if it.quantity is not None else None,
-                    "unit_price": (
-                        round(it.unit_price_paise / 100.0, 2)
-                        if it.unit_price_paise is not None
-                        else None
-                    ),
-                    "line_total": (
-                        round(it.line_total_paise / 100.0, 2)
-                        if it.line_total_paise is not None
-                        else None
-                    ),
-                }
-                for it in all_items
-            ],
-        }
+        if has_partial_det:
+            return PDFExtractionResult(
+                is_readable=True,
+                extraction_method="nvidia_ocr",
+                notice=(
+                    "Extracted partial fields via NVIDIA OCR ("
+                    + (llm_outcome.user_message or "secondary LLM unavailable")
+                    + "). Review and complete missing fields manually below."
+                ),
+                po_number=det_header["po_number"],
+                po_date=det_header["po_date"],
+                vendor_name=det_header["vendor_name"],
+                document_total_paise=det_header["document_total_paise"],
+                line_items=det_items,
+                warnings=det_warnings,
+                ocr_json=_build_canonical_ocr_json(
+                    po_number=det_header["po_number"],
+                    po_date=det_header["po_date"],
+                    vendor_name=det_header["vendor_name"],
+                    document_total_paise=det_header["document_total_paise"],
+                    line_items=det_items,
+                ),
+                cached_ocr_text=layout_text,
+                cached_ocr_words_json=words_json_str,
+                used_cached_ocr=used_cache,
+                llm_invoked=True,
+            )
+
         return PDFExtractionResult(
-            is_readable=True,
-            extraction_method="nvidia_ocr",
+            is_readable=False,
+            extraction_method="manual",
             notice=(
-                "Extracted via AI OCR (NVIDIA Nemotron). All fields and item counts remain "
-                "fully editable below — review carefully before submitting."
+                llm_outcome.user_message
+                or "NVIDIA OCR could not structure recognizable purchase order fields from this document. "
+                "The original PDF and OCR text are preserved — please enter details manually."
             ),
-            po_number=header["po_number"],
-            po_date=header["po_date"],
-            vendor_name=header["vendor_name"],
-            document_total_paise=header["document_total_paise"],
-            line_items=all_items,
-            warnings=warnings,
-            ocr_json=canonical_json,
+            cached_ocr_text=layout_text,
+            cached_ocr_words_json=words_json_str,
+            used_cached_ocr=used_cache,
+            llm_invoked=True,
         )
     finally:
         doc.close()

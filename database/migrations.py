@@ -50,6 +50,10 @@ def apply_backward_compatible_migrations(engine: Engine) -> None:
                 statements.append(
                     "ALTER TABLE purchase_orders ADD COLUMN deleted_by_id INTEGER REFERENCES users(id) ON DELETE RESTRICT"
                 )
+        if "ocr_cached_text" not in po_cols:
+            statements.append("ALTER TABLE purchase_orders ADD COLUMN ocr_cached_text TEXT")
+        if "ocr_cached_words_json" not in po_cols:
+            statements.append("ALTER TABLE purchase_orders ADD COLUMN ocr_cached_words_json TEXT")
         statements.append(
             "CREATE INDEX IF NOT EXISTS ix_purchase_orders_deleted_status ON purchase_orders (is_deleted, status)"
         )

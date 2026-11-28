@@ -258,10 +258,10 @@ export function POReviewPage() {
     }
   };
 
-  const handleRunNvidiaOcr = async () => {
+  const handleRunNvidiaOcr = async (forceRescan = false) => {
     setRunningOcr(true);
     try {
-      const refreshed = await api.runNvidiaOcr(poId);
+      const refreshed = await api.runNvidiaOcr(poId, forceRescan);
       hydrateFromPO(refreshed);
       if (refreshed.ocr_succeeded === false || refreshed.fallback_to_manual) {
         setManualFallbackChosen(true);
@@ -443,7 +443,9 @@ export function POReviewPage() {
                     <p className="text-[11px] opacity-90">
                       Consent notice: Choosing{" "}
                       <strong>Extract using OCR</strong> transmits rendered page images (up to 2
-                      pages) to the external NVIDIA Nemotron OCR service for text recognition.
+                      pages) to NVIDIA OCR and, if deterministic parsing of the OCR table is
+                      incomplete, sends the extracted OCR text to NVIDIA&apos;s secondary text LLM
+                      (`nvidia/nemotron-3.5-lightning-30b-a3b`) for JSON structuring.
                       {!po.ocr_configured &&
                         " (NVIDIA OCR is currently unavailable on the server; manual fallback will remain active.)"}
                     </p>
@@ -453,12 +455,27 @@ export function POReviewPage() {
                   <Button
                     type="button"
                     size="sm"
-                    onClick={handleRunNvidiaOcr}
+                    onClick={() => void handleRunNvidiaOcr(false)}
                     disabled={runningOcr || saving}
                   >
                     <ScanText className={cn("h-3.5 w-3.5", runningOcr && "animate-pulse")} />
-                    {runningOcr ? "Running NVIDIA OCR..." : "Extract using OCR"}
+                    {runningOcr
+                      ? "Running Extraction..."
+                      : po.has_cached_ocr
+                        ? "Retry Parsing (Cached OCR)"
+                        : "Extract using OCR"}
                   </Button>
+                  {po.has_cached_ocr && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleRunNvidiaOcr(true)}
+                      disabled={runningOcr || saving}
+                    >
+                      Re-scan PDF with NVIDIA OCR
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     variant="outline"
@@ -512,13 +529,18 @@ export function POReviewPage() {
                 </div>
               )}
 
-            {po.extraction_method === "nvidia_ocr" && (
+            {(po.extraction_method === "nvidia_ocr" ||
+              po.extraction_method === "nvidia_ocr_llm") && (
               <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-4 text-sm space-y-2.5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="flex items-start gap-3">
                     <ScanText className="h-5 w-5 text-[var(--accent)] shrink-0 mt-0.5" />
                     <div>
-                      <div className="font-semibold">Extracted via AI OCR — NVIDIA Nemotron</div>
+                      <div className="font-semibold">
+                        {po.extraction_method === "nvidia_ocr_llm"
+                          ? "Extracted via NVIDIA OCR + Text LLM"
+                          : "Extracted via AI OCR — NVIDIA Nemotron"}
+                      </div>
                       <div className="text-xs text-[var(--text-muted)] mt-0.5">
                         {po.notice ||
                           "All OCR-extracted item names, counts, and prices remain fully editable below. Review against the PDF preview before saving or submitting."}
@@ -526,12 +548,24 @@ export function POReviewPage() {
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    {po.has_pdf && po.has_cached_ocr && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void handleRunNvidiaOcr(false)}
+                        disabled={runningOcr || saving}
+                      >
+                        <RefreshCw className={cn("h-3.5 w-3.5", runningOcr && "animate-spin")} />
+                        Retry Parsing (Cached OCR)
+                      </Button>
+                    )}
                     {po.has_pdf && (
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={handleRunNvidiaOcr}
+                        onClick={() => void handleRunNvidiaOcr(true)}
                         disabled={runningOcr || saving}
                       >
                         <ScanText className={cn("h-3.5 w-3.5", runningOcr && "animate-pulse")} />

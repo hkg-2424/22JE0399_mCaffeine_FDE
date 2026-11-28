@@ -211,7 +211,7 @@ def test_live_pdf_processing_mismatch_garbled_and_invalid_uploads():
             else:
                 assert ocr_try.status_code == 200
                 dg_ocr = ocr_try.json()
-                if dg_ocr.get("extraction_method") == "nvidia_ocr":
+                if dg_ocr.get("extraction_method") in ("nvidia_ocr", "nvidia_ocr_llm"):
                     assert dg_ocr["po_number"] == "PO-2026-005"
                     assert dg_ocr["vendor_name"] == "Green Leaf Naturals"
                     assert dg_ocr["po_date"] == "2026-11-22"

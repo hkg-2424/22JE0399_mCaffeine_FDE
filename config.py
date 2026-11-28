@@ -78,10 +78,11 @@ class Config:
     NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "").strip()
     NVIDIA_OCR_ENABLED = _as_bool(os.environ.get("NVIDIA_OCR_ENABLED"), default=False)
     NVIDIA_OCR_TIMEOUT_SECONDS = float(
-        os.environ.get("NVIDIA_OCR_TIMEOUT_SECONDS", "25")
+        os.environ.get("NVIDIA_OCR_TIMEOUT_SECONDS", "22")
     )
-    NVIDIA_VLM_MODEL = os.environ.get(
-        "NVIDIA_VLM_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    NVIDIA_LLM_ENABLED = _as_bool(os.environ.get("NVIDIA_LLM_ENABLED"), default=True)
+    NVIDIA_LLM_MODEL = os.environ.get(
+        "NVIDIA_LLM_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b"
     ).strip()
 
     # Demo credential defaults (used only by seed script when env vars are set or in dev)
@@ -105,6 +106,7 @@ class TestingConfig(Config):
     SERVE_REACT_SPA = False
     NVIDIA_API_KEY = ""
     NVIDIA_OCR_ENABLED = False
+    NVIDIA_LLM_ENABLED = False
     NVIDIA_OCR_TIMEOUT_SECONDS = 5.0
     DEMO_CREATOR1_PASSWORD = "TestCreator1!2026"
     DEMO_CREATOR2_PASSWORD = "TestCreator2!2026"

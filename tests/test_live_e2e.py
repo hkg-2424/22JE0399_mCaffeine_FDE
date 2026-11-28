@@ -350,7 +350,7 @@ def test_live_browser_ui_desktop_and_mobile():
         def _on_console(msg):
             if msg.type == "error":
                 txt = msg.text
-                if "401 (UNAUTHORIZED)" in txt or "409 (CONFLICT)" in txt:
+                if "status of 401" in txt or "status of 409" in txt:
                     return
                 unexpected_console.append(txt)
 
@@ -366,6 +366,8 @@ def test_live_browser_ui_desktop_and_mobile():
         page.click('button[type="submit"]')
         page.wait_for_url("**/dashboard")
         page.wait_for_selector("text=Welcome back, creator1")
+        page.wait_for_selector("text=My Total POs")
+        page.wait_for_selector("text=PO-2026-001")
         page.screenshot(path=str(SCREENSHOT_DIR / "live_02_creator1_dashboard.png"))
 
         # Search & filter check
@@ -395,6 +397,7 @@ def test_live_browser_ui_desktop_and_mobile():
         page.click('button[type="submit"]')
         page.wait_for_url("**/dashboard")
         page.wait_for_selector("text=Finance Approval Queue")
+        page.wait_for_selector("text=Awaiting Decision")
         page.screenshot(path=str(SCREENSHOT_DIR / "live_06_approver_dashboard.png"))
 
         browser.close()

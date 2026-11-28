@@ -3,7 +3,7 @@
 **Candidate:** Harshkumar Gupta  
 **Admission Number:** 22JE0399  
 **Repository:** `22JE0399_mCaffeine_FDE`  
-**Live URL:** _Pending final Render deployment (configure env vars via [docs/deployment_guide.md](docs/deployment_guide.md))_
+**Live URL:** https://pep-procurement-hub.onrender.com/
 
 ---
 

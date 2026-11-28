@@ -1,0 +1,38 @@
+# Python & Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.venv/
+venv/
+env/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local storage, uploads & SQLite test artifacts
+instance/
+uploads/
+tmp/
+*.db
+*.sqlite
+*.sqlite3
+local_storage/
+
+# Reference PDFs (do not redistribute proprietary assignment/sample files publicly)
+reference/
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# IDEs & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

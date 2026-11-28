@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: pep-procurement-hub
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 60 "app:create_app()"
+    healthCheckPath: /health
+    envVars:
+      - key: FLASK_ENV
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      - key: WTF_CSRF_ENABLED
+        value: "true"
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+      - key: STORAGE_BACKEND
+        value: supabase
+      - key: SUPABASE_STORAGE_BUCKET
+        value: purchase-orders
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: DEMO_CREATOR1_PASSWORD
+        sync: false
+      - key: DEMO_CREATOR2_PASSWORD
+        sync: false
+      - key: DEMO_APPROVER1_PASSWORD
+        sync: false
+      - key: DEMO_LEAD1_PASSWORD
+        sync: false

@@ -21,7 +21,9 @@ from sqlalchemy import or_, select
 
 from database.seed import verify_password
 from models import User, db
+from services.admin_service import submit_access_request
 from services.authorization import login_required_api
+from services.rate_limit import rate_limiter
 from services.spa import render_react_spa, should_serve_react_spa
 
 auth_bp = Blueprint("auth", __name__)
@@ -41,7 +43,7 @@ def _authenticate_user(identifier: str | None, password: str | None) -> User | N
     user = db.session.execute(
         select(User).where(or_(User.username == ident, User.email == ident))
     ).scalar_one_or_none()
-    if user is None:
+    if user is None or not user.is_active:
         return None
     if not verify_password(password, user.password_hash):
         return None
@@ -125,3 +127,56 @@ def api_logout():
 @login_required_api
 def api_me():
     return jsonify({"user": g.current_user.to_dict()}), 200
+
+
+@auth_bp.get("/request-access")
+def request_access_page():
+    if should_serve_react_spa():
+        return render_react_spa()
+    return redirect(url_for("auth.login_page"))
+
+
+@auth_bp.post("/api/access-requests")
+def api_submit_access_request():
+    if current_app.config.get("RATE_LIMIT_ENABLED", True):
+        ip = request.remote_addr or "unknown"
+        allowed, retry_after = rate_limiter.allow(f"access_req:{ip}", limit=10, window_seconds=60)
+        if not allowed:
+            return (
+                jsonify(
+                    {
+                        "error": f"Too many access requests. Please try again in {retry_after} seconds."
+                    }
+                ),
+                429,
+            )
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid JSON request body."}), 400
+
+    forbidden_keys = {"is_admin", "is_creator", "is_approver", "is_active", "status", "roles", "role"}
+    if any(k in data for k in forbidden_keys):
+        return jsonify({"error": "Applicants cannot assign roles or account status."}), 403
+
+    req = submit_access_request(
+        full_name=data.get("full_name"),
+        username=data.get("username"),
+        password=data.get("password"),
+        confirm_password=data.get("confirm_password"),
+        reason=data.get("reason"),
+        bcrypt_rounds=int(current_app.config.get("BCRYPT_ROUNDS", 12)),
+    )
+    current_app.logger.info("Access request created: id=%s username=%s", req.id, req.username)
+    return (
+        jsonify(
+            {
+                "id": req.id,
+                "full_name": req.full_name,
+                "username": req.username,
+                "status": req.status,
+                "message": "Your access request has been submitted and is awaiting Administrator approval.",
+            }
+        ),
+        201,
+    )

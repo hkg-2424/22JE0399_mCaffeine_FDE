@@ -11,6 +11,7 @@ import {
   LogOut,
   Menu,
   Search,
+  Shield,
   Upload,
   X,
 } from "lucide-react";
@@ -93,6 +94,10 @@ export function AppShell({
 
   const handleNavClick = (tab: string) => {
     setMobileOpen(false);
+    if (tab === "admin") {
+      navigate("/admin");
+      return;
+    }
     if (location.pathname !== "/dashboard") {
       navigate(`/dashboard?tab=${tab}`);
       return;
@@ -105,7 +110,7 @@ export function AppShell({
       id: "overview",
       label: "Overview",
       icon: LayoutDashboard,
-      show: true,
+      show: Boolean(user?.is_creator || user?.is_approver || !user?.is_admin),
     },
     {
       id: "mine",
@@ -128,6 +133,12 @@ export function AppShell({
       label: "My Decisions",
       icon: History,
       show: Boolean(user?.is_approver),
+    },
+    {
+      id: "admin",
+      label: "Admin Console",
+      icon: Shield,
+      show: Boolean(user?.is_admin),
     },
   ].filter((i) => i.show);
 
@@ -199,7 +210,10 @@ export function AppShell({
           )}
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive = location.pathname === "/dashboard" && activeTab === item.id;
+            const isActive =
+              item.id === "admin"
+                ? location.pathname === "/admin"
+                : location.pathname === "/dashboard" && activeTab === item.id;
             return (
               <button
                 key={item.id}

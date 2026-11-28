@@ -21,6 +21,7 @@ from sqlalchemy import (
     create_engine,
     event,
     func,
+    text,
 )
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -34,6 +35,7 @@ from sqlalchemy.orm import (
 
 PO_STATUSES = ("DRAFT", "SUBMITTED", "APPROVED", "REJECTED")
 WORKFLOW_ACTIONS = ("SUBMIT", "APPROVE", "REJECT", "RESUBMIT")
+ACCESS_REQUEST_STATUSES = ("PENDING", "APPROVED", "REJECTED")
 
 
 def utc_now() -> datetime:
@@ -46,16 +48,19 @@ class Base(DeclarativeBase):
 
 
 class User(Base):
-    """Application user with independent creator and approver capabilities."""
+    """Application user with Creator, Approver, and Administrator capabilities."""
 
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    full_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     email: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     is_creator: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_approver: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now, server_default=func.now()
     )
@@ -71,21 +76,27 @@ class User(Base):
             roles.append("Creator")
         if self.is_approver:
             roles.append("Approver")
+        if self.is_admin:
+            roles.append("Administrator")
         return roles
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "username": self.username,
+            "full_name": self.full_name,
             "email": self.email,
             "is_creator": self.is_creator,
             "is_approver": self.is_approver,
+            "is_admin": self.is_admin,
+            "is_active": self.is_active,
             "roles": self.role_labels(),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 
 
 class PurchaseOrder(Base):
-    """Purchase order header, workflow status, and private PDF object reference."""
+    """Purchase order header, workflow status, soft-delete metadata, and private PDF object reference."""
 
     __tablename__ = "purchase_orders"
     __table_args__ = (
@@ -95,11 +106,12 @@ class PurchaseOrder(Base):
         ),
         Index("ix_purchase_orders_creator_status", "creator_id", "status"),
         Index("ix_purchase_orders_status_updated", "status", "updated_at"),
+        Index("ix_purchase_orders_deleted_status", "is_deleted", "status"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     # Nullable so unreadable/manual drafts can exist before PO number entry;
-    # non-null normalized PO numbers are globally unique across all creators and statuses.
+    # non-null normalized PO numbers remain globally unique across all records (even soft-deleted drafts).
     po_number: Mapped[str | None] = mapped_column(String(100), unique=True, nullable=True)
     po_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     vendor_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -111,6 +123,11 @@ class PurchaseOrder(Base):
     original_pdf_storage_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
     original_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     extraction_method: Mapped[str] = mapped_column(String(32), nullable=False, default="manual")
+    is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now, server_default=func.now()
     )
@@ -125,6 +142,7 @@ class PurchaseOrder(Base):
     creator: Mapped["User"] = relationship(
         back_populates="purchase_orders", foreign_keys=[creator_id]
     )
+    deleted_by: Mapped["User | None"] = relationship(foreign_keys=[deleted_by_id])
     line_items: Mapped[list["POLineItem"]] = relationship(
         back_populates="purchase_order",
         cascade="all, delete-orphan",
@@ -184,6 +202,86 @@ class POActionHistory(Base):
 
     purchase_order: Mapped["PurchaseOrder"] = relationship(back_populates="action_history")
     actor: Mapped["User"] = relationship(back_populates="actions")
+
+
+class EmployeeAccessRequest(Base):
+    """Employee onboarding access request awaiting Administrator review."""
+
+    __tablename__ = "employee_access_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('PENDING', 'APPROVED', 'REJECTED')",
+            name="ck_employee_access_requests_status",
+        ),
+        Index(
+            "uq_access_request_pending_username",
+            "username",
+            unique=True,
+            sqlite_where=text("status = 'PENDING'"),
+            postgresql_where=text("status = 'PENDING'"),
+        ),
+        Index("ix_access_requests_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    username: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING")
+    assigned_is_creator: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    assigned_is_approver: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    reviewed_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )
+    review_remark: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, server_default=func.now()
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    reviewed_by: Mapped["User | None"] = relationship(foreign_keys=[reviewed_by_id])
+    created_user: Mapped["User | None"] = relationship(foreign_keys=[created_user_id])
+
+
+class AdminAuditHistory(Base):
+    """Append-only administrative and PO-archival audit timeline."""
+
+    __tablename__ = "admin_audit_history"
+    __table_args__ = (
+        Index("ix_admin_audit_time", "server_timestamp"),
+        Index("ix_admin_audit_actor", "actor_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    actor_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    access_request_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("employee_access_requests.id", ondelete="SET NULL"), nullable=True
+    )
+    target_po_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("purchase_orders.id", ondelete="SET NULL"), nullable=True
+    )
+    details: Mapped[str | None] = mapped_column(Text, nullable=True)
+    remark: Mapped[str | None] = mapped_column(Text, nullable=True)
+    server_timestamp: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, server_default=func.now()
+    )
+
+    actor: Mapped["User"] = relationship(foreign_keys=[actor_id])
+    target_user: Mapped["User | None"] = relationship(foreign_keys=[target_user_id])
+    access_request: Mapped["EmployeeAccessRequest | None"] = relationship(
+        foreign_keys=[access_request_id]
+    )
+    target_po: Mapped["PurchaseOrder | None"] = relationship(foreign_keys=[target_po_id])
 
 
 class DatabaseManager:

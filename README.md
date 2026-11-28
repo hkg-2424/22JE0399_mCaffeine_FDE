@@ -13,7 +13,10 @@
 
 - **Core A (Authentication, Authorization, Workflow & Audit History):** Complete. Session authentication with `bcrypt`, CSRF protection (`Flask-WTF`), server-side RBAC, `404` cross-creator IDOR isolation, self-approval block (including dual-role `lead1`), concurrency-safe state transitions (`DRAFT -> SUBMITTED -> APPROVED | REJECTED -> SUBMITTED`), and append-only audit history.
 - **Core B (Deployment, Hosted Database, Object Storage, Health & Secrets):** Complete and live on Render + Supabase (`render.yaml`, `/health`, private `purchase-orders` bucket with short-lived signed URLs, `.env.example` with variable names only, and structured `X-Request-ID` logging).
-- **Part 1 — PDF Reading (3-Stage Hybrid Pipeline):** **Level 1 and Level 2 complete, plus consented NVIDIA Nemotron OCR fallback.** Digital PDFs (`<= 5 MB`) extract PO number, date, vendor, printed total, and all line items (including wrapped descriptions) via Stage 1 coordinate-aware PyMuPDF parsing (`services/pdf_parser.py`). When PyMuPDF detects an unreadable/garbled text layer, the PO opens in manual-entry mode with the original PDF preserved and offers an explicit user-consented **Stage 2 — NVIDIA Nemotron OCR (`nvidia/nemotron-ocr-v2`)** action (`services/ocr_service.py`) or **Stage 3 — Manual Entry** fallback.
+- **Part 1 — PDF Reading (3-Stage Hybrid Pipeline):** **Level 1 and Level 2 complete, plus consented NVIDIA OCR fallback.** Digital PDFs (`<= 5 MB`) extract PO number, date, vendor, printed total, and all line items (including wrapped descriptions) via Stage 1 coordinate-aware PyMuPDF parsing (`services/pdf_parser.py`). When PyMuPDF detects an unreadable/garbled text layer (or incomplete structured layout), the PO opens with the original PDF preserved and offers an explicit user-consented **Stage 2 — Prompted NVIDIA OCR-to-JSON (`services/ocr_service.py`)** or **Stage 3 — Manual Entry** fallback.
+- **Optional Enterprise Enhancements (Strict Assignment Precedence Preserved):**
+  - **Draft-Only Soft Deletion (`DELETE /api/pos/<id>`):** Creators can soft-delete only their own unsubmitted `DRAFT` POs (preserving DB `po_number` uniqueness, PDF files, and audit logs). `SUBMITTED` deletion/withdrawal, `REJECTED` deletion (preserving fix-and-resubmit on the same record), and `APPROVED` changes remain strictly blocked (`409`).
+  - **Employee Access Request & Administrator Role (`admin1`):** External onboarding via `/request-access` (`POST /api/access-requests`) and isolated governance console (`/admin`) for approving/rejecting requests, assigning `Creator` / `Approver` / `Lead` roles, toggling active state with session invalidation, and viewing append-only `admin_audit_history`. Administrators cannot override financial validations, self-approval blocks, or PO lifecycle rules.
 
 ---
 
@@ -27,8 +30,9 @@ Seeded idempotently via `database/seed.py` (passwords configured via `DEMO_*_PAS
 | `creator2` | `creator2@pepbrands.internal` | Creator | `PepCreator2!2026` | Verify cross-creator isolation |
 | `approver1` | `approver1@pepbrands.internal` | Approver | `PepApprover1!2026` | Approve or reject submitted POs |
 | `lead1` | `lead1@pepbrands.internal` | Creator + Approver | `PepLead1!2026` | Verify self-approval is blocked |
+| `admin1` *(Optional)* | `admin1@pepbrands.internal` | Administrator | `PepAdmin1!2026` | Onboarding requests, role assignment & employee status (no PO approval rights) |
 
-> Production overrides these defaults via `DEMO_CREATOR1_PASSWORD`, `DEMO_CREATOR2_PASSWORD`, `DEMO_APPROVER1_PASSWORD`, and `DEMO_LEAD1_PASSWORD` in Render.
+> Production overrides these defaults via `DEMO_CREATOR1_PASSWORD`, `DEMO_CREATOR2_PASSWORD`, `DEMO_APPROVER1_PASSWORD`, `DEMO_LEAD1_PASSWORD`, and `DEMO_ADMIN1_PASSWORD` in Render. Mandatory test accounts (`creator1`, `creator2`, `approver1`, `lead1`) are protected against accidental deactivation or role stripping.
 
 ---
 
@@ -81,8 +85,11 @@ All rules execute server-side regardless of UI state:
 | Self-approval/rejection (including `lead1`) | `403` | `get_authorized_po_for_decision` (`services/authorization.py`) & `WHERE creator_id != user.id` (`services/workflow.py`) |
 | Approver modifying another creator's PO | `403` | `get_authorized_po_for_creator_mutation` (`services/authorization.py`) |
 | Creator accessing another creator's PO/PDF/history | `404` | `get_authorized_po_for_view` (`services/authorization.py`) — `404` chosen over `403` to prevent IDOR enumeration |
-| Invalid state transition / locked PO / concurrent approval | `409` | Conditional `UPDATE ... WHERE id=? AND status=?` (`services/workflow.py`) |
-| Blank rejection reason / math or field validation error | `400` | `reject_po`, `submit_po` (`services/workflow.py`, `services/validation.py`) |
+| Non-admin calling `/admin` or `/api/admin/*` | `403` | `require_admin_role` (`services/authorization.py`) |
+| Deleting non-DRAFT (`SUBMITTED`/`REJECTED`/`APPROVED`) or `/withdraw` | `409` | `soft_delete_draft_po` (`services/admin_service.py`) & `api_withdraw_po_blocked` (`routes/purchase_orders.py`) |
+| Invalid state transition / locked PO / concurrent approval / duplicate request | `409` | Conditional `UPDATE ... WHERE id=? AND status=?` (`services/workflow.py`, `services/admin_service.py`) |
+| Deactivated user session or pending applicant login | `401` | `load_current_user` (`services/authorization.py`), `_authenticate_user` (`routes/auth.py`) |
+| Blank rejection reason / math or field validation error | `400` | `reject_po`, `submit_po`, `reject_access_request` (`services/workflow.py`, `services/admin_service.py`) |
 
 - **Design Assumptions:** Approvers may view `SUBMITTED` POs plus POs they personally decided (read-only), never other creators' private `DRAFT`s. Header-only POs with 0 line items may be submitted if header fields are complete and explicitly display **`Line items not checked`**.
 
@@ -113,8 +120,8 @@ cd frontend && npm ci && npm run build && cd ..
 gunicorn --bind 0.0.0.0:5000 "app:create_app()"
 ```
 
-- **Local Automated Suite (`python -m pytest -v`):** **45 passed**, **0 failed**, **5 skipped** (live tests skip when `LIVE_BASE_URL` is unset). Covers all 3-stage hybrid pipeline rules using mocked NVIDIA endpoints (`tests/test_ocr.py`: digital samples never invoke OCR, consent gating, `MASTER_PO_OCR_PROMPT` JSON schema with `item_name` + `count`, CV fallback, post-OCR and post-manual creator editing, OCR digit-mismatch/duplicate rejection, and disabled/missing-key/timeout/429/5xx/unusable manual fallbacks).
-- **Live Render E2E Suite (`LIVE_BASE_URL=https://pep-procurement-hub.onrender.com python -m pytest tests/test_live_e2e.py -v`):** **5 passed** (re-verified after deployment covering `/health`, all 4 logins, digital & mismatch workflows, duplicate PO block, Sample 4 manual/OCR consent flow, RBAC/IDOR, concurrent approvals, signed PDF URLs, and Playwright UI). *Note: Live Render execution against NVIDIA's cloud OCR requires configuring `NVIDIA_API_KEY` + `NVIDIA_OCR_ENABLED=true` in Render environment variables.*
+- **Local Automated Suite (`python -m pytest -v`):** **53 passed**, **0 failed**, **6 skipped** (live tests skip when `LIVE_BASE_URL` is unset). Includes mocked 3-stage hybrid OCR (`tests/test_ocr.py`), DRAFT soft-delete + lifecycle lock + concurrency protections (`tests/test_po_deletion.py`), and onboarding / admin governance / deactivated session invalidation (`tests/test_admin_onboarding.py`).
+- **Live Render E2E Suite (`LIVE_BASE_URL=https://pep-procurement-hub.onrender.com python -m pytest tests/test_live_e2e.py -v`):** Re-verified after deployment covering `/health`, all mandatory logins + `admin1`, digital & mismatch workflows, duplicate PO block, Sample 4 OCR/manual fallback, access-request onboarding + draft deletion, RBAC/IDOR, concurrent approvals, signed PDF URLs, and Playwright desktop/mobile UI.
 - **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs `pytest` and `frontend` `npm run build` (`tsc -b && vite build`) on every push to `main`.
 
 ---

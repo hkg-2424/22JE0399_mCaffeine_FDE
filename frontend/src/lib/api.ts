@@ -1,4 +1,10 @@
-import type { DashboardResponse, PurchaseOrder, User } from "@/types/po";
+import type {
+  AccessRequestRecord,
+  AdminOverviewResponse,
+  DashboardResponse,
+  PurchaseOrder,
+  User,
+} from "@/types/po";
 
 export class ApiError extends Error {
   status: number;
@@ -161,6 +167,55 @@ export const api = {
     }),
   getPdfSignedUrl: (id: number) =>
     request<{ signed_url?: string }>(`/api/pos/${id}/pdf?mode=url`),
+  deleteDraftPO: (id: number, reason?: string) =>
+    request<{ id: number; is_deleted: boolean; message: string }>(`/api/pos/${id}`, {
+      method: "DELETE",
+      body: JSON.stringify({ reason: reason || "" }),
+    }),
+  submitAccessRequest: (payload: {
+    full_name: string;
+    username: string;
+    password: string;
+    confirm_password: string;
+    reason?: string;
+  }) =>
+    request<{ id: number; full_name: string; username: string; status: string; message: string }>(
+      "/api/access-requests",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+  adminOverview: (q?: string) => {
+    const qs = q ? `?q=${encodeURIComponent(q)}` : "";
+    return request<AdminOverviewResponse>(`/api/admin/overview${qs}`);
+  },
+  adminApproveRequest: (id: number, role: "creator" | "approver" | "lead", remark?: string) =>
+    request<{ request: AccessRequestRecord; employee: User }>(
+      `/api/admin/access-requests/${id}/approve`,
+      {
+        method: "POST",
+        body: JSON.stringify({ role, remark: remark || "" }),
+      }
+    ),
+  adminRejectRequest: (id: number, reason: string) =>
+    request<{ request: AccessRequestRecord }>(`/api/admin/access-requests/${id}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  adminUpdateRoles: (
+    userId: number,
+    roles: { is_creator: boolean; is_approver: boolean; is_admin?: boolean; remark?: string }
+  ) =>
+    request<{ employee: User }>(`/api/admin/users/${userId}/roles`, {
+      method: "PATCH",
+      body: JSON.stringify(roles),
+    }),
+  adminSetUserStatus: (userId: number, is_active: boolean, remark?: string) =>
+    request<{ employee: User }>(`/api/admin/users/${userId}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ is_active, remark: remark || "" }),
+    }),
   health: () => request<{ status: string; database: string }>("/health"),
 };
 

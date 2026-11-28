@@ -13,8 +13,10 @@ from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from config import Config
+from database.migrations import apply_backward_compatible_migrations
 from database.seed import seed_demo_users
 from models import db
+from routes.admin import admin_bp
 from routes.approvals import approvals_bp
 from routes.auth import auth_bp
 from routes.health import health_bp
@@ -95,6 +97,8 @@ def create_app(config_object: type[Config] | Config = Config, auto_init_db: bool
         with app.app_context():
             try:
                 db.create_all()
+                if db.engine is not None:
+                    apply_backward_compatible_migrations(db.engine)
                 seed_demo_users(config_object, reset_passwords=False)
             except Exception as exc:
                 # Allow app boot so /health accurately reports 503 if DB is temporarily unreachable
@@ -104,6 +108,7 @@ def create_app(config_object: type[Config] | Config = Config, auto_init_db: bool
     app.register_blueprint(auth_bp)
     app.register_blueprint(po_bp)
     app.register_blueprint(approvals_bp)
+    app.register_blueprint(admin_bp)
 
     @app.get("/assets/<path:filename>")
     def serve_spa_assets(filename: str):

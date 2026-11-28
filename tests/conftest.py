@@ -60,6 +60,7 @@ def auth_client(app, username: str):
         "creator2": TestingConfig.DEMO_CREATOR2_PASSWORD,
         "approver1": TestingConfig.DEMO_APPROVER1_PASSWORD,
         "lead1": TestingConfig.DEMO_LEAD1_PASSWORD,
+        "admin1": TestingConfig.DEMO_ADMIN1_PASSWORD,
     }
     c = app.test_client()
     resp = login_api(c, username, passwords[username])
@@ -75,6 +76,11 @@ def api_post(client, path: str, json_data: dict[str, Any] | None = None):
 def api_patch(client, path: str, json_data: dict[str, Any]):
     token = get_csrf_token(client)
     return client.patch(path, json=json_data, headers={"X-CSRFToken": token})
+
+
+def api_delete(client, path: str, json_data: dict[str, Any] | None = None):
+    token = get_csrf_token(client)
+    return client.delete(path, json=json_data or {}, headers={"X-CSRFToken": token})
 
 
 def api_upload(client, path: str, pdf_bytes: bytes, filename: str = "po.pdf"):

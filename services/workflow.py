@@ -103,6 +103,7 @@ def update_po_contents(
                 PurchaseOrder.id == po.id,
                 PurchaseOrder.creator_id == user.id,
                 PurchaseOrder.status.in_(("DRAFT", "REJECTED")),
+                PurchaseOrder.is_deleted.is_(False),
             )
             .values(
                 po_number=norm_num,
@@ -189,6 +190,7 @@ def submit_po(user: User, po_id: int, remark: str | None = None) -> PurchaseOrde
                 PurchaseOrder.id == po.id,
                 PurchaseOrder.creator_id == user.id,
                 PurchaseOrder.status == expected_status,
+                PurchaseOrder.is_deleted.is_(False),
             )
             .values(status="SUBMITTED", updated_at=now)
         )
@@ -230,6 +232,7 @@ def approve_po(user: User, po_id: int, remark: str | None = None) -> PurchaseOrd
             PurchaseOrder.id == po.id,
             PurchaseOrder.status == "SUBMITTED",
             PurchaseOrder.creator_id != user.id,
+            PurchaseOrder.is_deleted.is_(False),
         )
         .values(status="APPROVED", updated_at=now)
     )
@@ -268,6 +271,7 @@ def reject_po(user: User, po_id: int, reason: str | None) -> PurchaseOrder:
             PurchaseOrder.id == po.id,
             PurchaseOrder.status == "SUBMITTED",
             PurchaseOrder.creator_id != user.id,
+            PurchaseOrder.is_deleted.is_(False),
         )
         .values(status="REJECTED", updated_at=now)
     )

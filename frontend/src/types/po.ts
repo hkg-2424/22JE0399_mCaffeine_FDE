@@ -3,10 +3,73 @@ export type POStatus = "DRAFT" | "SUBMITTED" | "APPROVED" | "REJECTED";
 export interface User {
   id: number;
   username: string;
+  full_name?: string | null;
   email: string | null;
   is_creator: boolean;
   is_approver: boolean;
+  is_admin: boolean;
+  is_active: boolean;
   roles: string[];
+  protected?: boolean;
+  created_at?: string | null;
+  created_at_ist?: string;
+}
+
+export interface AccessRequestRecord {
+  id: number;
+  full_name: string;
+  username: string;
+  reason: string | null;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  assigned_role: string | null;
+  reviewed_by_username: string | null;
+  review_remark: string | null;
+  created_at: string | null;
+  created_at_ist: string;
+  reviewed_at: string | null;
+  reviewed_at_ist: string;
+}
+
+export interface AdminAuditRecord {
+  id: number;
+  actor_id: number;
+  actor_username: string | null;
+  action: string;
+  target_user_id: number | null;
+  target_username: string | null;
+  access_request_id: number | null;
+  target_po_id: number | null;
+  details: string | null;
+  remark: string | null;
+  server_timestamp: string | null;
+  server_timestamp_ist: string;
+}
+
+export interface AdminPOOverviewItem {
+  id: number;
+  po_number: string | null;
+  po_date_display: string;
+  vendor_name: string | null;
+  document_total_formatted: string;
+  status: POStatus;
+  is_deleted: boolean;
+  creator_username: string | null;
+  extraction_method: string;
+  updated_at_ist: string;
+}
+
+export interface AdminOverviewResponse {
+  counts: {
+    pending_requests: number;
+    approved_requests: number;
+    rejected_requests: number;
+    active_employees: number;
+    deactivated_employees: number;
+  };
+  access_requests: AccessRequestRecord[];
+  employees: User[];
+  audit_history: AdminAuditRecord[];
+  po_overview: AdminPOOverviewItem[];
 }
 
 export interface LineItem {
@@ -75,6 +138,7 @@ export interface ExtractedJSONPayload {
 
 export interface POPermissions {
   can_edit: boolean;
+  can_delete?: boolean;
   can_submit: boolean;
   can_approve: boolean;
   can_reject: boolean;

@@ -4,10 +4,12 @@ import { Toaster } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { ThemeProvider, useTheme } from "@/context/ThemeContext";
+import { AdminDashboardPage } from "@/pages/AdminDashboardPage";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { PODetailPage } from "@/pages/PODetailPage";
 import { POReviewPage } from "@/pages/POReviewPage";
+import { RequestAccessPage } from "@/pages/RequestAccessPage";
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -43,6 +45,15 @@ export function App() {
         <BrowserRouter>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/request-access" element={<RequestAccessPage />} />
+            <Route
+              path="/admin"
+              element={
+                <ProtectedRoute>
+                  <AdminDashboardPage />
+                </ProtectedRoute>
+              }
+            />
             <Route
               path="/dashboard"
               element={

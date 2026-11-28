@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from models import POActionHistory, POLineItem, PurchaseOrder, User, db, utc_now
+from services.admin_service import soft_delete_draft_po
 from services.authorization import (
     AuthorizationError,
     approver_acted_on_po,
@@ -159,6 +160,7 @@ def serialize_po(po: PurchaseOrder, viewer: User | None = None) -> dict[str, Any
         ],
         "permissions": {
             "can_edit": can_edit,
+            "can_delete": bool(can_edit and po.status == "DRAFT" and not po.is_deleted),
             "can_submit": can_submit,
             "can_approve": can_decide,
             "can_reject": can_decide,
@@ -299,7 +301,10 @@ def _query_dashboard_pos(user: User, q: str, status_filter: str) -> dict[str, An
             db.session.execute(
                 select(PurchaseOrder)
                 .options(*base_opts)
-                .where(PurchaseOrder.creator_id == user.id)
+                .where(
+                    PurchaseOrder.creator_id == user.id,
+                    PurchaseOrder.is_deleted.is_(False),
+                )
                 .order_by(PurchaseOrder.updated_at.desc(), PurchaseOrder.id.desc())
             )
             .scalars()
@@ -312,7 +317,10 @@ def _query_dashboard_pos(user: User, q: str, status_filter: str) -> dict[str, An
         mine_stmt = _apply_search(
             select(PurchaseOrder)
             .options(*base_opts)
-            .where(PurchaseOrder.creator_id == user.id)
+            .where(
+                PurchaseOrder.creator_id == user.id,
+                PurchaseOrder.is_deleted.is_(False),
+            )
         )
         if status_filter and status_filter != "ALL":
             mine_stmt = mine_stmt.where(PurchaseOrder.status == status_filter)
@@ -323,7 +331,10 @@ def _query_dashboard_pos(user: User, q: str, status_filter: str) -> dict[str, An
         q_stmt = _apply_search(
             select(PurchaseOrder)
             .options(*base_opts)
-            .where(PurchaseOrder.status == "SUBMITTED")
+            .where(
+                PurchaseOrder.status == "SUBMITTED",
+                PurchaseOrder.is_deleted.is_(False),
+            )
             .order_by(PurchaseOrder.updated_at.asc(), PurchaseOrder.id.asc())
         )
         queue_pos = db.session.execute(q_stmt).scalars().all()
@@ -336,6 +347,7 @@ def _query_dashboard_pos(user: User, q: str, status_filter: str) -> dict[str, An
                 POActionHistory.actor_id == user.id,
                 POActionHistory.action.in_(("APPROVE", "REJECT")),
                 PurchaseOrder.status.in_(("APPROVED", "REJECTED", "SUBMITTED")),
+                PurchaseOrder.is_deleted.is_(False),
             )
             .distinct()
             .order_by(PurchaseOrder.updated_at.desc(), PurchaseOrder.id.desc())
@@ -717,6 +729,45 @@ def api_update_po(po_id: int):
         return jsonify(serialize_po(po, g.current_user)), 200
     except DuplicatePOError as exc:
         return jsonify({"error": str(exc)}), 409
+
+
+@po_bp.delete("/api/pos/<int:po_id>")
+@login_required_api
+def api_delete_po(po_id: int):
+    """Soft-delete ONLY the owning creator's DRAFT PO; SUBMITTED/REJECTED/APPROVED are strictly blocked."""
+    data = request.get_json(silent=True) or {}
+    deleted = soft_delete_draft_po(g.current_user, po_id, reason=data.get("reason"))
+    current_app.logger.info(
+        "DRAFT PO soft-deleted: po_id=%s actor=%s", deleted.id, g.current_user.username
+    )
+    return (
+        jsonify(
+            {
+                "id": deleted.id,
+                "is_deleted": True,
+                "message": "Draft purchase order archived/deleted safely.",
+            }
+        ),
+        200,
+    )
+
+
+@po_bp.post("/api/pos/<int:po_id>/withdraw")
+@login_required_api
+def api_withdraw_po_blocked(po_id: int):
+    """Explicitly reject withdrawal requests to comply with mandatory PEP approval integrity."""
+    _ = get_authorized_po_for_view(g.current_user, po_id)
+    return (
+        jsonify(
+            {
+                "error": (
+                    "Withdrawal or deletion of submitted purchase orders is disabled under "
+                    "PEP Brands assignment workflow rules."
+                )
+            }
+        ),
+        409,
+    )
 
 
 @po_bp.post("/api/pos/<int:po_id>/submit")

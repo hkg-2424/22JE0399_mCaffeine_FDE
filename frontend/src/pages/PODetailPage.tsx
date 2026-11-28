@@ -10,11 +10,13 @@ import {
   FileText,
   Lock,
   ShieldCheck,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { DecisionDialogs } from "@/components/DecisionDialogs";
+import { DeleteDraftDialog } from "@/components/DeleteDraftDialog";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,6 +40,7 @@ export function PODetailPage() {
   const [po, setPO] = useState<PurchaseOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [dialogMode, setDialogMode] = useState<"approve" | "reject" | null>(null);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
   const loadPO = useCallback(async () => {
     try {
@@ -97,6 +100,16 @@ export function PODetailPage() {
                 <Button size="sm" onClick={() => navigate(`/pos/${po.id}/review`)}>
                   <Edit className="h-3.5 w-3.5" />
                   {po.status === "REJECTED" ? "Edit & Resubmit" : "Edit Draft"}
+                </Button>
+              )}
+              {po.permissions.can_delete && (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => setDeleteDialogOpen(true)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete Draft
                 </Button>
               )}
               {po.permissions.can_approve && (
@@ -375,6 +388,12 @@ export function PODetailPage() {
         mode={dialogMode}
         onClose={() => setDialogMode(null)}
         onDecided={(updated) => setPO(updated)}
+      />
+      <DeleteDraftDialog
+        po={po}
+        open={deleteDialogOpen}
+        onClose={() => setDeleteDialogOpen(false)}
+        onDeleted={() => navigate("/dashboard", { replace: true })}
       />
     </AppShell>
   );

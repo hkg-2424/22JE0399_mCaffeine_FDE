@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -12,11 +12,13 @@ import {
   Plus,
   ShieldAlert,
   Sparkles,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { DecisionDialogs } from "@/components/DecisionDialogs";
+import { DeleteDraftDialog } from "@/components/DeleteDraftDialog";
 import { PdfUploadDropzone } from "@/components/PdfUploadDropzone";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/badge";
@@ -53,6 +55,7 @@ export function DashboardPage() {
 
   const [dialogPO, setDialogPO] = useState<PurchaseOrder | null>(null);
   const [dialogMode, setDialogMode] = useState<"approve" | "reject" | null>(null);
+  const [deleteDraftTarget, setDeleteDraftTarget] = useState<PurchaseOrder | null>(null);
 
   const fetchDashboard = useCallback(async () => {
     try {
@@ -163,6 +166,10 @@ export function DashboardPage() {
     user?.is_approver && (activeTab === "overview" || activeTab === "queue");
   const showDecidedSection =
     user?.is_approver && (activeTab === "overview" || activeTab === "decided");
+
+  if (user?.is_admin && !user?.is_creator && !user?.is_approver) {
+    return <Navigate to="/admin" replace />;
+  }
 
   return (
     <AppShell
@@ -629,6 +636,16 @@ export function DashboardPage() {
                                   {po.status === "REJECTED" ? "Fix & Resubmit" : "Review"}
                                 </Button>
                               )}
+                              {po.permissions.can_delete && (
+                                <Button
+                                  variant="destructive"
+                                  size="sm"
+                                  title="Delete Draft PO"
+                                  onClick={() => setDeleteDraftTarget(po)}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
                               <Button
                                 variant="outline"
                                 size="sm"
@@ -717,6 +734,12 @@ export function DashboardPage() {
           setDialogMode(null);
         }}
         onDecided={() => void fetchDashboard()}
+      />
+      <DeleteDraftDialog
+        po={deleteDraftTarget}
+        open={Boolean(deleteDraftTarget)}
+        onClose={() => setDeleteDraftTarget(null)}
+        onDeleted={() => void fetchDashboard()}
       />
     </AppShell>
   );

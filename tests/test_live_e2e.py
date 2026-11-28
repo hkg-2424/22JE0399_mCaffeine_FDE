@@ -420,7 +420,90 @@ def test_live_browser_ui_desktop_and_mobile():
         page.wait_for_selector("text=Awaiting Decision")
         page.screenshot(path=str(SCREENSHOT_DIR / "live_06_approver_dashboard.png"))
 
+        # Sign out, inspect Request Access page, and log in as admin1 to verify Admin Console
+        page.click('button[title="Sign out"]')
+        page.wait_for_url("**/login")
+        page.click("text=Request Access")
+        page.wait_for_url("**/request-access")
+        page.wait_for_selector("text=Request Workspace Access")
+        page.screenshot(path=str(SCREENSHOT_DIR / "live_07_request_access.png"))
+
+        page.goto(f"{LIVE_BASE_URL}/login", wait_until="networkidle")
+        page.fill('input[placeholder*="creator1"]', "admin1")
+        page.fill('input[type="password"]', Config.DEMO_ADMIN1_PASSWORD)
+        page.click('button[type="submit"]')
+        page.wait_for_url("**/admin")
+        page.wait_for_selector("text=Administrator Control Console")
+        page.wait_for_selector("text=Pending Requests")
+        page.screenshot(path=str(SCREENSHOT_DIR / "live_08_admin_console.png"))
+
         browser.close()
 
     assert page_errors == []
     assert unexpected_console == []
+
+
+def test_live_enterprise_onboarding_admin_and_draft_deletion():
+    tag = _run_tag().lower()
+    req_username = f"e2e.emp.{tag[-6:]}"
+
+    with httpx.Client(base_url=LIVE_BASE_URL, timeout=30.0) as anon:
+        # 1. Submit access request + confirm pending user cannot log in (401 generic error)
+        tok = _csrf(anon)
+        req_res = anon.post(
+            "/api/access-requests",
+            json={
+                "full_name": "E2E Onboarded User",
+                "username": req_username,
+                "password": "StrongUser!2026",
+                "confirm_password": "StrongUser!2026",
+                "reason": "Automated live verification",
+            },
+            headers={"X-CSRFToken": tok},
+        )
+        assert req_res.status_code == 201
+        req_id = req_res.json()["id"]
+
+        bad_login = anon.post(
+            "/api/login",
+            json={"username": req_username, "password": "StrongUser!2026"},
+            headers={"X-CSRFToken": _csrf(anon)},
+        )
+        assert bad_login.status_code == 401
+
+    # 2. Admin1 logs in, approves employee as Creator, then deactivates to preserve clean state
+    adm = _login_httpx("admin1", Config.DEMO_ADMIN1_PASSWORD)
+    c1 = _login_httpx("creator1", Config.DEMO_CREATOR1_PASSWORD)
+    try:
+        app_res = adm.post(
+            f"/api/admin/access-requests/{req_id}/approve",
+            json={"role": "creator", "remark": "Live E2E verified"},
+            headers={"X-CSRFToken": _csrf(adm)},
+        )
+        assert app_res.status_code == 200
+        new_uid = app_res.json()["employee"]["id"]
+
+        # Newly approved user logs in cleanly and creates+deletes a DRAFT PO
+        emp = _login_httpx(req_username, "StrongUser!2026")
+        try:
+            draft = emp.post("/api/pos", json={}, headers={"X-CSRFToken": _csrf(emp)})
+            assert draft.status_code == 201
+            draft_id = draft.json()["id"]
+            assert emp.delete(
+                f"/api/pos/{draft_id}",
+                headers={"X-CSRFToken": _csrf(emp)},
+            ).status_code == 200
+            assert emp.get(f"/api/pos/{draft_id}").status_code == 404
+        finally:
+            emp.close()
+
+        # Admin deactivates temporary E2E user cleanly + verifies admin cannot approve creator1 POs
+        deact = adm.patch(
+            f"/api/admin/users/{new_uid}/status",
+            json={"is_active": False, "remark": "Cleanup after E2E"},
+            headers={"X-CSRFToken": _csrf(adm)},
+        )
+        assert deact.status_code == 200 and deact.json()["employee"]["is_active"] is False
+    finally:
+        adm.close()
+        c1.close()

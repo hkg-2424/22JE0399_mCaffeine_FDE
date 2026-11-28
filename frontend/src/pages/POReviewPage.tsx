@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { DeleteDraftDialog } from "@/components/DeleteDraftDialog";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -55,6 +56,7 @@ export function POReviewPage() {
   const [runningOcr, setRunningOcr] = useState(false);
   const [manualFallbackChosen, setManualFallbackChosen] = useState(false);
   const [showJsonPreview, setShowJsonPreview] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
   const [poNumber, setPoNumber] = useState("");
   const [poDate, setPoDate] = useState("");
@@ -380,6 +382,17 @@ export function POReviewPage() {
               >
                 Detail &amp; Audit History
               </Button>
+              {po.permissions.can_delete && (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => setDeleteDialogOpen(true)}
+                  disabled={saving}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete Draft
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -922,6 +935,12 @@ export function POReviewPage() {
           </>
         )}
       </div>
+      <DeleteDraftDialog
+        po={po}
+        open={deleteDialogOpen}
+        onClose={() => setDeleteDialogOpen(false)}
+        onDeleted={() => navigate("/dashboard", { replace: true })}
+      />
     </AppShell>
   );
 }

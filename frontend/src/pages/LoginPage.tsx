@@ -1,6 +1,15 @@
 import React, { useState } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
-import { AlertCircle, Coffee, Eye, EyeOff, Lock, ShieldCheck, UserCheck } from "lucide-react";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import {
+  AlertCircle,
+  Coffee,
+  Eye,
+  EyeOff,
+  Lock,
+  ShieldCheck,
+  UserCheck,
+  UserPlus,
+} from "lucide-react";
 import { toast } from "sonner";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
@@ -22,7 +31,9 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
 
   if (!loading && user) {
-    return <Navigate to="/dashboard" replace />;
+    const landing =
+      user.is_admin && !user.is_creator && !user.is_approver ? "/admin" : "/dashboard";
+    return <Navigate to={landing} replace />;
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -32,7 +43,14 @@ export function LoginPage() {
     try {
       const loggedIn = await login(username.trim(), password);
       toast.success(`Welcome back, ${loggedIn.username}.`);
-      navigate(from, { replace: true });
+      const target =
+        from === "/dashboard" &&
+        loggedIn.is_admin &&
+        !loggedIn.is_creator &&
+        !loggedIn.is_approver
+          ? "/admin"
+          : from;
+      navigate(target, { replace: true });
     } catch (err) {
       const msg =
         err instanceof ApiError
@@ -134,6 +152,17 @@ export function LoginPage() {
                   {submitting ? "Signing in..." : "Sign In"}
                 </Button>
               </form>
+
+              <div className="mt-4 pt-4 border-t border-[var(--border)] flex items-center justify-between gap-2 text-xs">
+                <span className="text-[var(--text-muted)]">Need an employee account?</span>
+                <Link
+                  to="/request-access"
+                  className="inline-flex items-center gap-1.5 font-semibold text-[var(--primary)] dark:text-[var(--accent)] hover:underline"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Request Access
+                </Link>
+              </div>
             </CardContent>
           </Card>
 
@@ -152,6 +181,9 @@ export function LoginPage() {
               </div>
               <div>
                 <span className="font-mono-num font-semibold text-[var(--text)]">lead1</span> — Dual Role (Creator + Approver; self-approval blocked)
+              </div>
+              <div>
+                <span className="font-mono-num font-semibold text-[var(--text)]">admin1</span> — Administrator (employee onboarding &amp; role governance)
               </div>
             </CardContent>
           </Card>

@@ -25,13 +25,13 @@ class AuthorizationError(Exception):
 
 
 def load_current_user() -> User | None:
-    """Load the authenticated User row from session['user_id'] into flask.g."""
+    """Load active authenticated User row from session['user_id'] into flask.g."""
     user_id = session.get("user_id")
     if not user_id:
         g.current_user = None
         return None
     user = db.session.get(User, user_id)
-    if user is None:
+    if user is None or not user.is_active:
         session.clear()
         g.current_user = None
         return None
@@ -75,6 +75,12 @@ def require_approver_role(user: User) -> None:
         raise AuthorizationError("Only Approvers may approve or reject purchase orders.", 403)
 
 
+def require_admin_role(user: User) -> None:
+    """Ensure active user holds Administrator permission (HTTP 403 otherwise)."""
+    if not user.is_admin or not user.is_active:
+        raise AuthorizationError("Administrator role is required for this action.", 403)
+
+
 def _load_po_with_relations(po_id: int) -> PurchaseOrder | None:
     stmt = (
         select(PurchaseOrder)
@@ -83,7 +89,7 @@ def _load_po_with_relations(po_id: int) -> PurchaseOrder | None:
             selectinload(PurchaseOrder.line_items),
             selectinload(PurchaseOrder.action_history).selectinload(POActionHistory.actor),
         )
-        .where(PurchaseOrder.id == po_id)
+        .where(PurchaseOrder.id == po_id, PurchaseOrder.is_deleted.is_(False))
     )
     return db.session.execute(stmt).scalar_one_or_none()
 

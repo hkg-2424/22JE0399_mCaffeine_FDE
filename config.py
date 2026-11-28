@@ -73,6 +73,7 @@ class Config:
 
     LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
     BCRYPT_ROUNDS = int(os.environ.get("BCRYPT_ROUNDS", "12"))
+    RATE_LIMIT_ENABLED = _as_bool(os.environ.get("RATE_LIMIT_ENABLED"), default=True)
     SERVE_REACT_SPA = _as_bool(os.environ.get("SERVE_REACT_SPA"), default=True)
     NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "").strip()
     NVIDIA_OCR_ENABLED = _as_bool(os.environ.get("NVIDIA_OCR_ENABLED"), default=False)
@@ -88,6 +89,7 @@ class Config:
     DEMO_CREATOR2_PASSWORD = os.environ.get("DEMO_CREATOR2_PASSWORD", "PepCreator2!2026")
     DEMO_APPROVER1_PASSWORD = os.environ.get("DEMO_APPROVER1_PASSWORD", "PepApprover1!2026")
     DEMO_LEAD1_PASSWORD = os.environ.get("DEMO_LEAD1_PASSWORD", "PepLead1!2026")
+    DEMO_ADMIN1_PASSWORD = os.environ.get("DEMO_ADMIN1_PASSWORD", "PepAdmin1!2026")
 
 
 class TestingConfig(Config):
@@ -108,3 +110,5 @@ class TestingConfig(Config):
     DEMO_CREATOR2_PASSWORD = "TestCreator2!2026"
     DEMO_APPROVER1_PASSWORD = "TestApprover1!2026"
     DEMO_LEAD1_PASSWORD = "TestLead1!2026"
+    DEMO_ADMIN1_PASSWORD = "TestAdmin1!2026"
+    RATE_LIMIT_ENABLED = False

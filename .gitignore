@@ -1,4 +1,4 @@
-# Python & Virtual Environments
+# Python, Virtual Environments & Build Artifacts
 __pycache__/
 *.py[cod]
 *$py.class
@@ -6,33 +6,59 @@ __pycache__/
 .venv/
 venv/
 env/
+ENV/
+build/
+dist/
+*.egg-info/
+.eggs/
 
-# Environment & Secrets
+# Environment & Secret Files
 .env
 .env.*
+*.env
 !.env.example
+
+# Private Keys, Certificates & Credential Files
 *.pem
 *.key
+*.p12
+*.pfx
+*.crt
+*credentials*.json
+*service-account*.json
+secrets/
 
-# Local storage, uploads & SQLite test artifacts
+# Local Databases, Logs, Uploads & Temporary Files
 instance/
 uploads/
 tmp/
+temp/
+local_storage/
+logs/
+*.log
 *.db
 *.sqlite
 *.sqlite3
-local_storage/
 
-# Reference PDFs (do not redistribute proprietary assignment/sample files publicly)
+# Company Reference PDFs (do not publish assignment/sample files publicly)
 reference/
+PEP Brands FDE Technical Assignment.pdf
+sample_1_digital.pdf
+sample_2_mismatch.pdf
+sample_3_resent.pdf
+sample_4_garbled.pdf
 
 # Testing & Coverage
 .pytest_cache/
 .coverage
 htmlcov/
 
-# IDEs & OS
+# IDEs, OS & AI Agent Configuration Directories
 .vscode/
 .idea/
+.gemini/
+.claude/
+.cursor/
+.codex/
 .DS_Store
 Thumbs.db

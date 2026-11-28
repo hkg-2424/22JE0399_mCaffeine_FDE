@@ -6,11 +6,11 @@
 - **Mocked Cloud Storage:** `tests/test_storage.py` verifies Supabase Storage REST upload, signed URL generation, and failure cleanup using a mocked `httpx.Client`.
 - **Unverified Locally (Pending Live Deployment):** Hosted Supabase PostgreSQL concurrency/unique-constraint verification, live Supabase Storage bucket upload/signed URL download, and live Render `/health` + browser smoke verification.
 
-## Test Coverage Matrix (27 Tests)
+## Test Coverage Matrix (28 Tests)
 
 | File | Cases Covered | Status |
 |---|---|---|
-| `tests/test_auth.py` (5) | Invalid credentials (401), username & email login, anonymous API rejection (401), CSRF enforcement (400), logout session invalidation | Verified locally |
+| `tests/test_auth.py` (6) | Invalid credentials (401), username & email login, anonymous API rejection (401), CSRF enforcement (400), logout session invalidation, production `SECRET_KEY` guard | Verified locally |
 | `tests/test_permissions.py` (4) | Cross-creator isolation (404 on view/edit/submit/PDF), creator approve/reject block (403), `lead1` self-approval/rejection block (403), approver read-only enforcement & private draft hiding (404/403) | Verified locally |
 | `tests/test_workflow.py` (4) | Invalid transitions (409 on draft approve, double approve, locked edit), blank rejection reason (400), reject-fix-resubmit same PO ID, 1-to-1 append-only audit history, failed actions create 0 audit rows, concurrent dual approvals (200 + 409), `/health` 200 & 503 on DB outage | Verified locally |
 | `tests/test_validation.py` (6) | `₹`/`Rs.`/`INR` & Indian comma parsing, `DD-MM-YYYY`/`/`/`. `/`DD Mon YYYY` date parsing, global duplicate detection across creators without leaking owner, negative/non-finite inputs, line-math mismatch, ₹1.00 tolerance pass vs ₹1.01 fail, `"Line items not checked"` on header-only PO | Verified locally |

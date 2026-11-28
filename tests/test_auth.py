@@ -66,3 +66,19 @@ def test_logout_invalidates_session(app):
     out = api_post(c, "/api/logout")
     assert out.status_code == 200
     assert c.get("/api/me").status_code == 401
+
+
+def test_production_rejects_default_insecure_secret_key():
+    from app import create_app
+    from config import Config
+
+    class BadProdConfig(Config):
+        IS_PRODUCTION = True
+        TESTING = False
+        SECRET_KEY = "dev-only-insecure-secret-change-me"
+
+    try:
+        create_app(BadProdConfig, auto_init_db=False)
+        assert False, "Expected RuntimeError for insecure production SECRET_KEY"
+    except RuntimeError:
+        pass

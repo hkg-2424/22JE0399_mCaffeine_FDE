@@ -65,6 +65,13 @@ def create_app(config_object: type[Config] | Config = Config, auto_init_db: bool
     app = Flask(__name__)
     app.config.from_object(config_object)
 
+    if (
+        app.config.get("IS_PRODUCTION")
+        and not app.config.get("TESTING")
+        and app.config.get("SECRET_KEY") in (None, "", "dev-only-insecure-secret-change-me")
+    ):
+        raise RuntimeError("SECRET_KEY environment variable must be set in production.")
+
     # Support Render's reverse proxy headers (X-Forwarded-Proto, X-Forwarded-For)
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 

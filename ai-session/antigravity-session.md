@@ -3601,3 +3601,204 @@ Finalized Section 6 documentation, exported the Antigravity session transcript, 
 https://chatgpt.com/share/6b0afb40-fd64-83e8-a834-7214d26409bd this is the chatgpt sessison please export i am unable to copy because of the size
 
 ---
+
+### Assistant Response #88 (Step 1452 | 2026-11-28T16:12:12Z | Model: `gemini-4-hydrogen-high`)
+
+Exported the complete ChatGPT planning session from `https://chatgpt.com/share/6b0afb40-fd64-83e8-a834-7214d26409bd`, verified zero leaked credentials, updated documentation links, and pushed commit `fe8de61` to `origin/main`.
+
+### Export & Verification Details
+- **[ai-session/chatgpt-planning.md](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/ai-session/chatgpt-planning.md)** (`306,139` bytes): Lossless verbatim extraction directly from the ChatGPT shared conversation payload (`Explain FDE Assignment`), preserving all **58 user prompts** and **58 assistant responses** in chronological order without summarization or omission.
+- **[ai-session/antigravity-session.md](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/ai-session/antigravity-session.md)** (`185,947` bytes): Updated verbatim Antigravity transcript (`37` user prompts, `87` assistant responses, `2` context-compaction checkpoints).
+- **[ai-session/README.md](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/ai-session/README.md) & [README.md](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/README.md):** Added the live ChatGPT share URL and verified transcript references.
+- **Secret Scan:** Scanned **108** tracked/workspace files. All matches in `ai-session/chatgpt-planning.md` (`postgresql://...` examples and `DATABASE_URL=...`/`SUPABASE_SERVICE_ROLE_KEY=...`/`SECRET_KEY=...`/`NVIDIA_API_KEY=...` documentation lines) and `config.py` (`os.environ.get(...)`) were confirmed to be documentation placeholders or code expressions; zero real infrastructure secrets were present (`0` bearer tokens, `0` real JWTs, `0` real `nvapi-` keys, `0` real `.supabase.co` project URLs).
+- **Git Status:** `cf93cec..fe8de61` pushed cleanly to `origin/main` with a clean working tree.
+
+---
+
+## User Prompt #38 (Step 1453 | 2026-11-28T16:12:42Z)
+
+everything done is there something remaining i zipping this folder and uploaded.
+
+---
+
+### Assistant Response #89 (Step 1457 | 2026-11-28T16:13:03Z | Model: `gemini-4-hydrogen-high`)
+
+**Wait — do NOT right-click and zip the raw local folder directly.**
+
+Your working directory contains **`.env`** (real Supabase, database, secret key, and NVIDIA credentials), **`frontend/node_modules/`**, **`reference/`**, **`docs/`**, **`tmp_live_screenshots/`**, and **`.git/`**. Zipping the folder directly in Windows Explorer would expose your real `.env` secrets and bloat the archive.
+
+### If You Need a Clean ZIP to Upload
+Run this single command from `d:\Downloads\mcaffeine\22JE0399_mCaffeine_FDE` — it packages **only committed, secret-free files (`HEAD`)** into `d:\Downloads\mcaffeine\22JE0399_mCaffeine_FDE.zip`:
+
+```powershell
+git archive --format=zip --prefix=22JE0399_mCaffeine_FDE/ -o ..\22JE0399_mCaffeine_FDE.zip HEAD
+```
+
+*(You can also download the exact same clean snapshot directly from GitHub via **Code -> Download ZIP**.)*
+
+---
+
+### Final Section 6 Submission Checklist (Verified Just Now)
+
+1. **Public GitHub Repo:** `https://github.com/hkg-2424/22JE0399_mCaffeine_FDE` — verified **HTTP 200 (Public)** at commit `fe8de61`.
+2. **Live Application:** `https://pep-procurement-hub.onrender.com/` — `/health` verified **HTTP 200 (`{"database":"connected","status":"ok"}`)**.
+3. **README & Credentials:** [README.md](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/README.md) contains your name (`Harshkumar Gupta`), admission number (`22JE0399`), live URL, all 4 verified mandatory logins (`creator1`, `creator2`, `approver1`, `lead1`) + `admin1`, architecture/request journey, authorization line citations, test results, and setup instructions.
+4. **AI Transcripts:** [ai-session/README.md](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/ai-session/README.md), [ai-session/chatgpt-planning.md](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/ai-session/chatgpt-planning.md) (58 prompts/responses + share link `https://chatgpt.com/share/6b0afb40-fd64-83e8-a834-7214d26409bd`), and [ai-session/antigravity-session.md](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/ai-session/antigravity-session.md) (37 prompts/87 responses) are all committed and secret-free.
+5. **What to submit on the form:**
+   - GitHub URL: `https://github.com/hkg-2424/22JE0399_mCaffeine_FDE`
+   - Live URL: `https://pep-procurement-hub.onrender.com/`
+   - ChatGPT share link: `https://chatgpt.com/share/6b0afb40-fd64-83e8-a834-7214d26409bd` (plus Antigravity export inside `ai-session/`)
+   - Clean ZIP (only if requested by the form): generate with `git archive` above, never from Windows Explorer.
+   - *(Optional, not scored)* Up to 3-minute demo video, if desired.
+6. **Reminder after submitting:** Keep your Supabase free-tier project active (don't let it auto-pause after ~7 days of inactivity) until review is complete.
+
+---
+
+## User Prompt #39 (Step 1458 | 2026-11-28T16:16:46Z)
+
+fine now tell me did we finally achieve the ocr pipeline completion was it functional? from now on no need to commit to github and git untill i tell you.
+
+---
+
+### Assistant Response #90 (Step 1468 | 2026-11-28T16:17:34Z | Model: `gemini-4-hydrogen-high`)
+
+Understood — I will not run any `git` commits or pushes from now on unless you explicitly ask.
+
+### Honest Status of the OCR Pipeline (`fe8de61` / `437c7ad`)
+
+**1. Pipeline Architecture (Complete in Code & Deployed)**
+The separated 4-stage pipeline is implemented and deployed on `https://pep-procurement-hub.onrender.com/`:
+1. **Stage 1 (`services/pdf_parser.py`):** PyMuPDF coordinate-aware text-layer parser (complete digital PDFs, financial mismatches, and duplicates bypass external models).
+2. **Stage 2 (`services/ocr_service.py`):** Consented NVIDIA CV OCR (`ai.api.nvidia.com/v1/cv/nvidia/nemotron-ocr-v2`, fallback `v1`) with `<= 170 KB` base64 JPEG rendering (`<= 2` pages), `22 s` wall-clock cap, and DB layout caching (`ocr_cached_text`, `ocr_cached_words_json`).
+3. **Stage 3 (`services/pdf_parser.py`):** Deterministic parser on NVIDIA word bounding boxes (`extraction_method="nvidia_ocr"`, bypassing the LLM whenever header + line items + total are complete).
+4. **Stage 4 (`services/llm_extractor.py`):** Secondary text LLM (`nvidia/nemotron-3.5-lightning-30b-a3b` on `integrate.api.nvidia.com/v1/chat/completions`) triggered only if Stage 3 fails or is incomplete (`extraction_method="nvidia_ocr_llm"`), with `<UNTRUSTED_OCR_DOCUMENT>` prompt-injection tags, strict JSON schema validation, identical `services/validation.py` checks, and manual-entry fallback on any failure.
+
+**2. What Has Been Verified Functional (Live vs. Mocked)**
+- **Live Render (`sample_4_garbled.pdf`) -> Functional via NVIDIA OCR:** Inspecting live Render/Supabase (`GET /api/pos/30` as `creator2`) directly confirms **`PO #30`** (`PO-2026-005`, `Green Leaf Naturals`, `2026-11-22`, `₹1,91,400.00`, all `4` line items, `extraction_method="nvidia_ocr"`, `Financial checks passed`). Because `PO #30` already holds `PO-2026-005` in the database, re-uploading `sample_4_garbled.pdf` hits the duplicate-PO rule (`409`) whenever OCR succeeds.
+- **Separated Stage 4 LLM (`nvidia_ocr_llm`) & OCR Caching -> Verified Locally via Mocked Suite, Not Yet Probed Live After `437c7ad`:** All **17** tests in [tests/test_ocr.py](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/tests/test_ocr.py) pass (`58 passed` total locally) using `respx`-mocked NVIDIA CV OCR and text-LLM responses (verifying Stage 3 LLM bypass, Stage 4 LLM invocation, OCR caching, `<UNTRUSTED_OCR_DOCUMENT>` injection defense, malformed JSON rejection, and HTTP `429`/`502`/timeout manual fallbacks).
+- **Important Practical Notes Observed:**
+  - Your local `.env` currently has `NVIDIA_OCR_ENABLED=False` and no `NVIDIA_API_KEY` (`HAS_NVIDIA_KEY: False`), so live external OCR/LLM runs only on Render (where `PO #30` succeeded earlier; `has_cached_ocr: False` on `PO #30` shows it was created prior to the OCR-caching migration in `437c7ad`).
+  - Also observed in live `creator2` drafts `#33` and `#34`: `PO #34` (`Vendor Number : ABC12345667`) came through with `extraction_method="text_layer"` because PyMuPDF detected readable characters even though fields like `po_number`/`document_total`/`line_items` did not parse — meaning a non-standard digital layout like `#34` can trigger OCR/LLM fallback if you click **Extract using NVIDIA OCR** on its review page (`extract_po_with_nvidia_ocr` only short-circuits Stage 1 when `po_number`, `document_total_paise`, and `>= 1` line item all parse). Because I avoided mutating your live drafts `#33` and `#34`, live Stage 4 (`nvidia_ocr_llm`) on Render has not been triggered post-`437c7ad`.
+
+---
+
+## User Prompt #40 (Step 1469 | 2026-11-28T16:19:16Z)
+
+i have added the key and ocr in render and its working so i think that will be fine what do you say?
+
+---
+
+### Assistant Response #91 (Step 1470 | 2026-11-28T16:19:16Z | Model: `gemini-4-hydrogen-high`)
+
+Yes — since `NVIDIA_API_KEY` and `NVIDIA_OCR_ENABLED=true` are configured on Render (and `NVIDIA_LLM_ENABLED` already defaults to `true` in `config.py`), the live deployment has the full hybrid pipeline active (`PyMuPDF` -> `nemotron-ocr-v2` -> deterministic parse -> `nvidia/nemotron-3.5-lightning-30b-a3b` fallback -> manual entry), and `PO #30` (`sample_4_garbled.pdf` -> `PO-2026-005`, `nvidia_ocr`) is already visible as live proof in `creator2`'s dashboard.
+
+Two quick things to keep in mind before submitting (with ~10 minutes left before the `10:00 PM IST` deadline):
+
+1. **Duplicate Behavior on `sample_4_garbled.pdf`:** Because `PO #30` (`PO-2026-005`) already exists in the live Supabase database — and soft-deletion intentionally preserves `UNIQUE(po_number)` — any future upload of `sample_4_garbled.pdf` that runs OCR will accurately trigger the `409` duplicate PO check rather than creating a second `PO-2026-005`. Leaving `PO #30` intact (or submitting it through approval) cleanly shows it already extracted, while any fresh scanned/non-duplicate PO triggers fresh OCR/LLM extraction.
+2. **Don't touch Render/Git further unless needed:** Everything committed at `fe8de61` matches the live deployment, public GitHub repo, `README.md`, and `ai-session/` transcripts. Submit your form links before `10:00 PM IST` and avoid unnecessary re-runs that burn free-tier NVIDIA credits.
+
+---
+
+## User Prompt #41 (Step 1471 | 2026-11-28T16:20:05Z)
+
+whats the admin credentials that you ahve set up.
+
+---
+
+### Assistant Response #92 (Step 1472 | 2026-11-28T16:20:05Z | Model: `gemini-4-hydrogen-high`)
+
+The seeded Administrator credentials (verified on the live Render deployment) are:
+
+- **Username:** `admin1`
+- **Email:** `admin1@pepbrands.internal`
+- **Password:** `PepAdmin1!2026`
+- **Login / Console URL:** `https://pep-procurement-hub.onrender.com/login` (redirects to `/admin`)
+
+*(Configured via `DEMO_ADMIN1_PASSWORD`, defaulting to `PepAdmin1!2026` in [config.py](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/config.py#L93).)*
+
+---
+
+## User Prompt #42 (Step 1473 | 2026-11-28T16:21:20Z)
+
+did we mention that all those things about admin in readme?
+
+---
+
+### Assistant Response #93 (Step 1474 | 2026-11-28T16:21:20Z | Model: `gemini-4-hydrogen-high`)
+
+Yes — all of the key Administrator and onboarding details are already in [README.md](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/README.md):
+
+1. **Scope & Capabilities ([README.md L24](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/README.md#L24)):** Listed under *Optional Extensions (Beyond Compulsory Requirements)* covering `/request-access`, `/admin`, `admin1` approving/rejecting requests, assigning roles, toggling active status (invalidating active sessions), viewing `AdminAuditHistory`, and confirming zero bypass of PO financial or self-approval controls.
+2. **Verified Credentials ([README.md L38](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/README.md#L38)):** Includes `admin1` *(Optional)*, `admin1@pepbrands.internal`, Role `Administrator`, verified password `PepAdmin1!2026`, and purpose (`Review /request-access, manage roles/status (cannot approve POs)`).
+3. **Authorization & Audit Locations ([README.md L85-L91](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/README.md#L85-L91)):** Documents `require_admin_role` (`services/authorization.py:L78-81` -> `403`), deactivated/pending login & session revocation (`load_current_user` / `_authenticate_user` -> `401`), and `services/admin_service.py` (`soft_delete_draft_po:L430` -> `409`).
+4. **Seeding & Live Testing ([README.md L114, L121](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/README.md#L114-L121)):** Notes `database.seed` seeds `admin1` alongside the 4 compulsory accounts (password controlled via `DEMO_*_PASSWORD` / `.env.example`) and reports the passing live E2E + Playwright verification of `/request-access`, `admin1`, `/admin`, and onboarding.
+
+---
+
+## User Prompt #43 (Step 1475 | 2026-11-28T16:22:35Z)
+
+can you improve thelogin ui just a little bit
+
+---
+
+### Assistant Response #94 (Step 1487 | 2026-11-28T16:23:33Z | Model: `gemini-4-hydrogen-high`)
+
+Frontend TypeScript check and Vite production bundle (`index-CSfrfB6H.js`) built cleanly; waiting for `tests/test_spa.py` and `tests/test_browser_flows.py` to complete.
+
+---
+
+### Assistant Response #95 (Step 1489 | 2026-11-28T16:23:39Z | Model: `gemini-4-hydrogen-high`)
+
+Refined the login page UI in [frontend/src/pages/LoginPage.tsx](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/frontend/src/pages/LoginPage.tsx) and rebuilt the production bundle without committing or pushing to Git.
+
+### Visual & UX Improvements
+- **Split-Column Desktop Layout (Mobile-First Order):** Upgraded the layout to a balanced two-column `max-w-5xl` view on desktop (sign-in card first on mobile) with a subtle ambient radial accent using existing light/dark theme variables.
+- **Form Polish & Iconography:** Added leading `User` and `Lock` icons inside the username and password inputs, `htmlFor` accessibility labels, and preserved the password visibility toggle (`Eye` / `EyeOff`).
+- **Interactive Role Selector (`ROLE_ACCOUNTS`):** Replaced the static text list with clickable role rows (`creator1`, `creator2`, `approver1`, `lead1`, `admin1`) that highlight when active, pre-fill the username input, and focus the password field (without hardcoding passwords in the client).
+- **Workflow Highlights:** Added three compact summary cards highlighting hybrid PDF reading, financial/duplicate guards, and append-only audit/RBAC enforcement.
+
+### Verification
+- **Frontend Build (`npm --prefix frontend run build`):** Passed (`tsc -b && vite build` generated `frontend/dist/assets/index-CSfrfB6H.js` and `frontend/dist/assets/index-B-b6zNGY.css`).
+- **Lint (`npm --prefix frontend run lint`):** Zero errors or warnings in `LoginPage.tsx` (2 pre-existing `rules-of-hooks` errors remain in [AdminDashboardPage.tsx](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/frontend/src/pages/AdminDashboardPage.tsx#L94-L105)).
+- **SPA & Flow Tests (`python -m pytest tests/test_spa.py tests/test_browser_flows.py -v`):** **5 passed, 0 failed** in `1.40s`.
+
+*(Per your instruction, no `git commit` or `git push` was run — changes are local until you instruct otherwise.)*
+
+---
+
+## User Prompt #44 (Step 1490 | 2026-11-28T16:23:59Z)
+
+commit it
+
+---
+
+### Assistant Response #96 (Step 1493 | 2026-11-28T16:24:15Z | Model: `gemini-4-hydrogen-high`)
+
+Committed locally on `main` as `1c01330` (`Refine LoginPage UI with split-column layout and quick-fill role selector`) with a clean working tree:
+
+- [frontend/src/pages/LoginPage.tsx](file:///D:/Downloads/mcaffeine/22JE0399_mCaffeine_FDE/frontend/src/pages/LoginPage.tsx)
+- Rebuilt single-origin SPA bundle (`frontend/dist/index.html`, `index-CSfrfB6H.js`, `index-B-b6zNGY.css`)
+
+Would you like me to push `1c01330` to `origin/main` so GitHub and Render deploy the updated login UI?
+
+---
+
+## User Prompt #45 (Step 1494 | 2026-11-28T16:24:32Z)
+
+yes to origin main
+
+---
+
+### Assistant Response #97 (Step 1498 | 2026-11-28T16:24:50Z | Model: `gemini-4-hydrogen-high`)
+
+Pushed `fe8de61..1c01330` cleanly to `origin/main` (`https://github.com/hkg-2424/22JE0399_mCaffeine_FDE`) with a clean working tree.
+
+Render will automatically redeploy `https://pep-procurement-hub.onrender.com/` with the updated login UI (`index-CSfrfB6H.js`).
+
+---
+
+## User Prompt #46 (Step 1499 | 2026-11-28T16:24:54Z)
+
+and add these talks to chat session as well in the aisession folder
+
+---

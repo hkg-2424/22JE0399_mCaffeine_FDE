@@ -82,3 +82,22 @@ def test_production_rejects_default_insecure_secret_key():
         assert False, "Expected RuntimeError for insecure production SECRET_KEY"
     except RuntimeError:
         pass
+
+
+def test_csrf_works_over_https_without_referer_when_token_valid(app):
+    c = app.test_client()
+    token = c.get("/api/csrf-token", headers={"X-Forwarded-Proto": "https"}).get_json()["csrf_token"]
+    # Missing token over HTTPS still fails 400
+    bad = c.post(
+        "/api/login",
+        json={"username": "creator1", "password": TestingConfig.DEMO_CREATOR1_PASSWORD},
+        headers={"X-Forwarded-Proto": "https"},
+    )
+    assert bad.status_code == 400
+    # Valid X-CSRFToken over HTTPS without Referer succeeds
+    ok = c.post(
+        "/api/login",
+        json={"username": "creator1", "password": TestingConfig.DEMO_CREATOR1_PASSWORD},
+        headers={"X-Forwarded-Proto": "https", "X-CSRFToken": token},
+    )
+    assert ok.status_code == 200

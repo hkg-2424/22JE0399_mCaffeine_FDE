@@ -36,6 +36,7 @@ uploads/
 tmp/
 temp/
 local_storage/
+tmp_live_screenshots/
 logs/
 *.log
 *.db

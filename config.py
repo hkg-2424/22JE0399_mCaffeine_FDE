@@ -48,6 +48,8 @@ class Config:
 
     SQLALCHEMY_DATABASE_URI = normalize_database_url(os.environ.get("DATABASE_URL"))
     WTF_CSRF_ENABLED = _as_bool(os.environ.get("WTF_CSRF_ENABLED"), default=True)
+    # Allow API clients (curl/Postman/httpx) over HTTPS with valid X-CSRFToken and no Referer header
+    WTF_CSRF_SSL_STRICT = False
 
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"

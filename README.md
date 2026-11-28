@@ -133,5 +133,5 @@ gunicorn --bind 0.0.0.0:5000 "app:create_app()"
 
 ## 9. AI Disclosure & Transcripts
 
-- **AI Tools & Skills Used:** **ChatGPT** (initial problem breakdown and architecture planning) and **Google Antigravity** (single continuous conversation `8d66e096-fd09-4250-955a-ab390429c50c` for full-stack implementation, debugging, deployment, and verification; built-in `antigravity-guide` docs reference consulted for transcript export support). No separate inline autocomplete tool was used independently.
-- **Transcripts Directory:** See [`ai-session/README.md`](ai-session/README.md), [`ai-session/antigravity-session.md`](ai-session/antigravity-session.md), and [`ai-session/chatgpt-planning.md`](ai-session/chatgpt-planning.md).
+- **AI Tools & Skills Used:** **ChatGPT** (initial planning & problem breakdown: https://chatgpt.com/share/6b0afb40-fd64-83e8-a834-7214d26409bd) and **Google Antigravity** (single continuous conversation `8d66e096-fd09-4250-955a-ab390429c50c` for full-stack implementation, debugging, deployment, and verification; built-in `antigravity-guide` docs reference consulted for transcript export support). No separate inline autocomplete tool was used independently.
+- **Transcripts Directory:** See [`ai-session/README.md`](ai-session/README.md), [`ai-session/chatgpt-planning.md`](ai-session/chatgpt-planning.md) (58 prompts / 58 responses), and [`ai-session/antigravity-session.md`](ai-session/antigravity-session.md).

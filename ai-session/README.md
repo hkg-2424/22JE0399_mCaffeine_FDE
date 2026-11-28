@@ -6,7 +6,7 @@ Per Section 6 of the PEP Brands FDE Technical Assignment, this folder stores the
 
 | Transcript File | AI Tool | Purpose | Share Link / Export Method |
 |---|---|---|---|
-| [`chatgpt-planning.md`](chatgpt-planning.md) | ChatGPT | Initial problem breakdown, architecture planning, database schema & RBAC design prior to implementation | Provided separately by candidate (share link + full export to be added in `chatgpt-planning.md`) |
+| [`chatgpt-planning.md`](chatgpt-planning.md) | ChatGPT (`Explain FDE Assignment`) | Initial problem breakdown, architecture planning, database schema, RBAC design, and deployment/OCR planning prior to workspace build | https://chatgpt.com/share/6b0afb40-fd64-83e8-a834-7214d26409bd (lossless Markdown export committed verbatim) |
 | [`antigravity-session.md`](antigravity-session.md) | Google Antigravity (`8d66e096-fd09-4250-955a-ab390429c50c`) | End-to-end backend/frontend implementation, Supabase/Render deployment, Playwright & pytest verification, separated NVIDIA OCR + LLM pipeline, Admin/Onboarding governance, and README finalization | Exported verbatim from local Antigravity log (`transcript_full.jsonl`); Antigravity does not generate public web share URLs |
 
 ## Session Continuity & Inline Autocomplete Notes

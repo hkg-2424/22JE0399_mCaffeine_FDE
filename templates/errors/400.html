@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Bad Request · PEP Procurement Hub{% endblock %}
+{% block content %}
+<div class="pep-card p-4 mx-auto" style="max-width: 600px;">
+  <h1 class="h4 text-danger mb-2">400 — Invalid Request</h1>
+  <p class="mb-3">{{ message or "The request could not be processed." }}</p>
+  <a href="{{ url_for('po.dashboard') if g.current_user else url_for('auth.login_page') }}" class="btn btn-pep btn-sm">Return to Home</a>
+</div>
+{% endblock %}

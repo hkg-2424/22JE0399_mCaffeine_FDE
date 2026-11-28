@@ -1,0 +1,121 @@
+:root {
+  --pep-espresso: #2d1e17;
+  --pep-espresso-soft: #432f25;
+  --pep-accent: #c78a3b;
+  --pep-bg: #f6f5f2;
+  --pep-surface: #ffffff;
+  --pep-border: #e5e1d8;
+}
+
+body {
+  background-color: var(--pep-bg);
+  color: #1f2428;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.pep-navbar {
+  background-color: var(--pep-espresso);
+  border-bottom: 3px solid var(--pep-accent);
+}
+
+.pep-navbar .navbar-brand {
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  color: #ffffff;
+}
+
+.pep-brand-sub {
+  font-size: 0.72rem;
+  color: #e6d7c3;
+  display: block;
+  line-height: 1;
+}
+
+.pep-card {
+  background: var(--pep-surface);
+  border: 1px solid var(--pep-border);
+  border-radius: 10px;
+  box-shadow: 0 1px 3px rgba(45, 30, 23, 0.05);
+}
+
+.btn-pep {
+  background-color: var(--pep-espresso);
+  border-color: var(--pep-espresso);
+  color: #ffffff;
+}
+
+.btn-pep:hover,
+.btn-pep:focus {
+  background-color: var(--pep-espresso-soft);
+  border-color: var(--pep-espresso-soft);
+  color: #ffffff;
+}
+
+.status-badge {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.35em 0.65em;
+  border-radius: 999px;
+  letter-spacing: 0.3px;
+}
+
+.status-DRAFT {
+  background-color: #eceff1;
+  color: #37474f;
+}
+
+.status-SUBMITTED {
+  background-color: #fff3cd;
+  color: #7c5200;
+}
+
+.status-APPROVED {
+  background-color: #d1e7dd;
+  color: #0f5132;
+}
+
+.status-REJECTED {
+  background-color: #f8d7da;
+  color: #842029;
+}
+
+.pdf-preview-frame {
+  width: 100%;
+  height: 76vh;
+  min-height: 520px;
+  border: 1px solid var(--pep-border);
+  border-radius: 8px;
+  background: #fafafa;
+}
+
+.audit-timeline {
+  border-left: 2px solid var(--pep-border);
+  padding-left: 1.15rem;
+  margin-left: 0.5rem;
+}
+
+.audit-item {
+  position: relative;
+  margin-bottom: 1.1rem;
+}
+
+.audit-item::before {
+  content: "";
+  position: absolute;
+  left: -1.52rem;
+  top: 0.32rem;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: var(--pep-accent);
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px var(--pep-border);
+}
+
+.table th {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #5c646d;
+  border-bottom-color: var(--pep-border);
+}

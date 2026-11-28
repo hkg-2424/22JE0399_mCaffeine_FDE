@@ -1,0 +1,235 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · PEP Procurement Hub{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-1">Procurement Dashboard</h1>
+    <p class="text-muted small mb-0">
+      Signed in as <strong>{{ user.username }}</strong>
+      ({{ user.role_labels()|join(" + ") }})
+    </p>
+  </div>
+
+  <form method="get" action="{{ url_for('po.dashboard') }}" class="d-flex gap-2">
+    <input type="text" name="q" value="{{ q }}" class="form-control form-control-sm" placeholder="Search PO # or vendor...">
+    {% if user.is_creator %}
+    <select name="status" class="form-select form-select-sm" style="width: auto;">
+      <option value="ALL" {% if status_filter == 'ALL' %}selected{% endif %}>All Statuses</option>
+      <option value="DRAFT" {% if status_filter == 'DRAFT' %}selected{% endif %}>Draft</option>
+      <option value="SUBMITTED" {% if status_filter == 'SUBMITTED' %}selected{% endif %}>Submitted</option>
+      <option value="REJECTED" {% if status_filter == 'REJECTED' %}selected{% endif %}>Rejected</option>
+      <option value="APPROVED" {% if status_filter == 'APPROVED' %}selected{% endif %}>Approved</option>
+    </select>
+    {% endif %}
+    <button type="submit" class="btn btn-outline-secondary btn-sm">Filter</button>
+  </form>
+</div>
+
+{% if user.is_creator %}
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3">
+    <div class="pep-card p-3">
+      <div class="text-muted small">Drafts</div>
+      <div class="fs-4 fw-bold">{{ status_counts.DRAFT }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="pep-card p-3">
+      <div class="text-muted small">Submitted (Pending)</div>
+      <div class="fs-4 fw-bold text-warning">{{ status_counts.SUBMITTED }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="pep-card p-3">
+      <div class="text-muted small">Rejected (Needs Fix)</div>
+      <div class="fs-4 fw-bold text-danger">{{ status_counts.REJECTED }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="pep-card p-3">
+      <div class="text-muted small">Approved</div>
+      <div class="fs-4 fw-bold text-success">{{ status_counts.APPROVED }}</div>
+    </div>
+  </div>
+</div>
+
+<div class="pep-card p-4 mb-4">
+  <div class="row align-items-center g-3">
+    <div class="col-lg-8">
+      <h2 class="h5 fw-bold mb-1">Upload New Purchase Order PDF</h2>
+      <p class="text-muted small mb-2">
+        Upload one digital or scanned PO PDF (max {{ config.MAX_UPLOAD_MB }} MB). Digital text layers are extracted automatically into an editable draft; unreadable scans open a blank manual form while preserving the original PDF.
+      </p>
+      <form method="post" action="{{ url_for('po.upload_po_page') }}" enctype="multipart/form-data" class="d-flex flex-wrap gap-2 align-items-center">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="file" name="file" accept="application/pdf,.pdf" class="form-control form-control-sm" style="max-width: 340px;" required>
+        <button type="submit" class="btn btn-pep btn-sm px-3">Upload &amp; Extract PO</button>
+      </form>
+    </div>
+    <div class="col-lg-4 text-lg-end">
+      <form method="post" action="{{ url_for('po.create_manual_po_page') }}" class="d-inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-outline-secondary btn-sm">Create Blank Manual PO</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="pep-card p-4 mb-4">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h2 class="h5 fw-bold mb-0">My Purchase Orders</h2>
+    <span class="badge bg-light text-dark border">{{ my_pos|length }} shown</span>
+  </div>
+  {% if my_pos %}
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead>
+        <tr>
+          <th>PO Number</th>
+          <th>Date</th>
+          <th>Vendor</th>
+          <th class="text-end">Printed Total</th>
+          <th>Method</th>
+          <th>Status</th>
+          <th>Updated (IST)</th>
+          <th class="text-end">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for po in my_pos %}
+        <tr>
+          <td class="fw-semibold">
+            {{ po.po_number or ("Draft #" ~ po.id ~ " (Unassigned)") }}
+            {% if po.status == 'REJECTED' %}
+              <span class="badge bg-danger ms-1">Action Needed</span>
+            {% endif %}
+          </td>
+          <td>{{ po.po_date|ddmmyyyy or "—" }}</td>
+          <td>{{ po.vendor_name or "—" }}</td>
+          <td class="text-end fw-medium">{{ po.document_total_paise|inr }}</td>
+          <td><span class="badge bg-light text-dark border">{{ po.extraction_method }}</span></td>
+          <td><span class="status-badge status-{{ po.status }}">{{ po.status }}</span></td>
+          <td class="small text-muted">{{ po.updated_at|ist }}</td>
+          <td class="text-end">
+            {% if po.status in ('DRAFT', 'REJECTED') %}
+              <a href="{{ url_for('po.review_po_page', po_id=po.id) }}" class="btn btn-sm btn-pep">
+                {{ 'Fix & Resubmit' if po.status == 'REJECTED' else 'Review / Edit' }}
+              </a>
+            {% endif %}
+            <a href="{{ url_for('po.detail_po_page', po_id=po.id) }}" class="btn btn-sm btn-outline-secondary">Details</a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-muted mb-0">No purchase orders match your current filter. Upload a PDF above to create one.</p>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if user.is_approver %}
+<div class="pep-card p-4 mb-4">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+      <h2 class="h5 fw-bold mb-0">Finance Approval Queue</h2>
+      <p class="text-muted small mb-0">Submitted purchase orders awaiting Finance verification. Self-created orders cannot be approved.</p>
+    </div>
+    <span class="badge bg-warning text-dark">{{ queue_pos|length }} submitted</span>
+  </div>
+
+  {% if queue_pos %}
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead>
+        <tr>
+          <th>PO Number</th>
+          <th>Date</th>
+          <th>Vendor</th>
+          <th>Creator</th>
+          <th class="text-end">Amount</th>
+          <th>Status</th>
+          <th class="text-end">Decision</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for po in queue_pos %}
+        {% set is_own = (po.creator_id == user.id) %}
+        <tr>
+          <td class="fw-semibold">{{ po.po_number or ("PO #" ~ po.id) }}</td>
+          <td>{{ po.po_date|ddmmyyyy or "—" }}</td>
+          <td>{{ po.vendor_name or "—" }}</td>
+          <td>
+            {{ po.creator.username }}
+            {% if is_own %}
+              <span class="badge bg-secondary ms-1">You</span>
+            {% endif %}
+          </td>
+          <td class="text-end fw-semibold">{{ po.document_total_paise|inr }}</td>
+          <td><span class="status-badge status-{{ po.status }}">{{ po.status }}</span></td>
+          <td class="text-end">
+            <a href="{{ url_for('po.detail_po_page', po_id=po.id) }}" class="btn btn-sm btn-outline-secondary">Inspect</a>
+            {% if is_own %}
+              <span class="badge bg-light text-danger border ms-1">Self-approval blocked</span>
+            {% else %}
+              <form method="post" action="{{ url_for('approvals.approve_po_page', po_id=po.id) }}" class="d-inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-sm btn-success">Approve</button>
+              </form>
+              <a href="{{ url_for('po.detail_po_page', po_id=po.id) }}#reject-box" class="btn btn-sm btn-outline-danger">Reject</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-muted mb-0">No purchase orders are currently awaiting approval.</p>
+  {% endif %}
+</div>
+
+<div class="pep-card p-4">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h2 class="h5 fw-bold mb-0">My Previously Decided POs (Read-Only)</h2>
+    <span class="badge bg-light text-dark border">{{ decided_pos|length }}</span>
+  </div>
+  {% if decided_pos %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr>
+          <th>PO Number</th>
+          <th>Date</th>
+          <th>Vendor</th>
+          <th>Creator</th>
+          <th class="text-end">Amount</th>
+          <th>Current Status</th>
+          <th class="text-end">View</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for po in decided_pos %}
+        <tr>
+          <td class="fw-semibold">{{ po.po_number or ("PO #" ~ po.id) }}</td>
+          <td>{{ po.po_date|ddmmyyyy or "—" }}</td>
+          <td>{{ po.vendor_name or "—" }}</td>
+          <td>{{ po.creator.username }}</td>
+          <td class="text-end">{{ po.document_total_paise|inr }}</td>
+          <td><span class="status-badge status-{{ po.status }}">{{ po.status }}</span></td>
+          <td class="text-end">
+            <a href="{{ url_for('po.detail_po_page', po_id=po.id) }}" class="btn btn-sm btn-outline-secondary">Details</a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-muted mb-0">You have not decided any purchase orders yet.</p>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

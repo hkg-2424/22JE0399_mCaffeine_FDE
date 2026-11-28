@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+{% block title %}Review {{ po.po_number or ("Draft #" ~ po.id) }} · PEP Procurement Hub{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <a href="{{ url_for('po.dashboard') }}" class="text-decoration-none small">&larr; Back to Dashboard</a>
+    <h1 class="h4 fw-bold mt-1 mb-0">
+      Review &amp; Edit Purchase Order
+      <span class="status-badge status-{{ po.status }} ms-2">{{ po.status }}</span>
+    </h1>
+    <div class="small text-muted mt-1">
+      Extraction method: <span class="badge bg-light text-dark border">{{ po.extraction_method }}</span>
+      {% if po.original_filename %} · Original file: <code>{{ po.original_filename }}</code>{% endif %}
+    </div>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{{ url_for('po.detail_po_page', po_id=po.id) }}" class="btn btn-outline-secondary btn-sm">View Detail &amp; Audit History</a>
+  </div>
+</div>
+
+{% if po.status == 'REJECTED' and po.action_history %}
+  {% set last_action = po.action_history[-1] %}
+  {% if last_action.action == 'REJECT' %}
+  <div class="alert alert-danger">
+    <strong>Rejected by {{ last_action.actor.username }} ({{ last_action.server_timestamp|ist }}):</strong>
+    {{ last_action.remark }}
+  </div>
+  {% endif %}
+{% endif %}
+
+{% if not report.is_valid %}
+<div class="alert alert-warning">
+  <div class="fw-bold mb-1">Server Validation Findings (submission blocked until resolved):</div>
+  <ul class="mb-0 small">
+    {% for k, msg in report.field_errors.items() %}
+      <li><strong>{{ k }}:</strong> {{ msg }}</li>
+    {% endfor %}
+    {% for msg in report.general_errors %}
+      {% if msg not in report.field_errors.values() %}
+      <li>{{ msg }}</li>
+      {% endif %}
+    {% endfor %}
+  </ul>
+</div>
+{% elif not report.line_items_checked %}
+<div class="alert alert-info">
+  <strong>Line items not checked:</strong> No line items are currently entered. Header fields are valid; you may add line items below for full mathematical verification or submit as a header-only PO.
+</div>
+{% else %}
+<div class="alert alert-success">
+  <strong>All financial checks passed:</strong> Printed total matches calculated line-item sum within ₹1.00.
+</div>
+{% endif %}
+
+<div class="row g-4">
+  <div class="{% if po.original_pdf_storage_path %}col-lg-7{% else %}col-12{% endif %}">
+    <form method="post" action="{{ url_for('po.save_po_page', po_id=po.id) }}" class="pep-card p-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <h2 class="h6 fw-bold text-uppercase text-muted mb-3">Header Details</h2>
+      <div class="row g-3 mb-4">
+        <div class="col-md-6">
+          <label class="form-label fw-medium">PO Number *</label>
+          <input type="text" name="po_number" value="{{ po.po_number or '' }}"
+                 class="form-control {% if 'po_number' in report.field_errors %}is-invalid{% endif %}"
+                 placeholder="e.g. PO-2026-001">
+          {% if 'po_number' in report.field_errors %}
+            <div class="invalid-feedback">{{ report.field_errors['po_number'] }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-6">
+          <label class="form-label fw-medium">PO Date (DD-MM-YYYY) *</label>
+          <input type="text" name="po_date" value="{{ po.po_date|ddmmyyyy }}"
+                 class="form-control {% if 'po_date' in report.field_errors %}is-invalid{% endif %}"
+                 placeholder="DD-MM-YYYY">
+          {% if 'po_date' in report.field_errors %}
+            <div class="invalid-feedback">{{ report.field_errors['po_date'] }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-7">
+          <label class="form-label fw-medium">Vendor Name *</label>
+          <input type="text" name="vendor_name" value="{{ po.vendor_name or '' }}"
+                 class="form-control {% if 'vendor_name' in report.field_errors %}is-invalid{% endif %}"
+                 placeholder="Vendor / Supplier Name">
+          {% if 'vendor_name' in report.field_errors %}
+            <div class="invalid-feedback">{{ report.field_errors['vendor_name'] }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-5">
+          <label class="form-label fw-medium">Printed PO Total (INR) *</label>
+          <input type="text" name="document_total"
+                 value="{{ po.document_total_paise|inr_plain if po.document_total_paise is not none else '' }}"
+                 class="form-control text-end {% if 'document_total' in report.field_errors %}is-invalid{% endif %}"
+                 placeholder="e.g. 124500.00">
+          {% if 'document_total' in report.field_errors %}
+            <div class="invalid-feedback">{{ report.field_errors['document_total'] }}</div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <h2 class="h6 fw-bold text-uppercase text-muted mb-0">
+          Line Items <span id="line-items-count" class="badge bg-light text-dark border ms-1">{{ po.line_items|length }}</span>
+        </h2>
+        <button type="button" id="add-line-item-btn" class="btn btn-outline-secondary btn-sm">+ Add Row</button>
+      </div>
+
+      <div class="table-responsive mb-3">
+        <table class="table table-sm align-middle">
+          <thead>
+            <tr>
+              <th style="width: 14%;">SKU</th>
+              <th style="width: 34%;">Description</th>
+              <th style="width: 14%;" class="text-end">Qty</th>
+              <th style="width: 16%;" class="text-end">Unit Price (₹)</th>
+              <th style="width: 17%;" class="text-end">Line Total (₹)</th>
+              <th style="width: 5%;"></th>
+            </tr>
+          </thead>
+          <tbody id="line-items-body">
+            {% for li in po.line_items %}
+              {% set lr = report.line_results[loop.index0] if loop.index0 < report.line_results|length else None %}
+              <tr class="line-item-row {% if lr and not lr.valid %}table-danger{% endif %}">
+                <td><input type="text" name="item_sku[]" value="{{ li.sku or '' }}" class="form-control form-control-sm"></td>
+                <td><input type="text" name="item_description[]" value="{{ li.description }}" class="form-control form-control-sm" required></td>
+                <td><input type="text" name="item_quantity[]" value="{{ li.quantity.normalize() if li.quantity else 0 }}" class="form-control form-control-sm text-end calc-trigger" required></td>
+                <td><input type="text" name="item_unit_price[]" value="{{ li.unit_price_paise|inr_plain }}" class="form-control form-control-sm text-end calc-trigger" required></td>
+                <td><input type="text" name="item_line_total[]" value="{{ li.line_total_paise|inr_plain }}" class="form-control form-control-sm text-end calc-trigger" required></td>
+                <td class="text-center">
+                  <button type="button" class="btn btn-sm btn-outline-danger remove-row-btn" title="Remove row">&times;</button>
+                </td>
+              </tr>
+              {% if lr and not lr.valid %}
+              <tr class="table-danger">
+                <td colspan="6" class="small text-danger py-1">{{ lr.errors|join(" ") }}</td>
+              </tr>
+              {% endif %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="border rounded p-3 bg-light mb-4">
+        <div class="row text-center g-2">
+          <div class="col-md-4">
+            <div class="small text-muted">Printed Total</div>
+            <div class="fw-bold">{{ report.printed_total_paise|inr }}</div>
+          </div>
+          <div class="col-md-4">
+            <div class="small text-muted">Calculated Line Sum</div>
+            <div id="client-calc-total" class="fw-bold">
+              {% if report.line_items_checked %}{{ report.calculated_total_paise|inr }}{% else %}Line items not checked{% endif %}
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="small text-muted">Discrepancy</div>
+            <div class="fw-bold {% if report.totals_match == False %}text-danger{% elif report.totals_match %}text-success{% endif %}">
+              {% if report.discrepancy_paise is not none %}{{ report.discrepancy_paise|inr }}{% else %}—{% endif %}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mb-3">
+        <label class="form-label small text-muted">Submission Note (optional)</label>
+        <input type="text" name="submit_remark" class="form-control form-control-sm" placeholder="Optional note for Finance approver">
+      </div>
+
+      <div class="d-flex flex-wrap gap-2 justify-content-end">
+        <button type="submit" name="action" value="save" class="btn btn-outline-secondary">Save Draft</button>
+        <button type="submit" name="action" value="submit" class="btn btn-pep">
+          {{ 'Save & Resubmit PO' if po.status == 'REJECTED' else 'Save & Submit for Approval' }}
+        </button>
+      </div>
+    </form>
+  </div>
+
+  {% if po.original_pdf_storage_path %}
+  <div class="col-lg-5">
+    <div class="pep-card p-3">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="fw-bold small text-uppercase text-muted">Original Uploaded PDF</span>
+        <a href="{{ url_for('po.view_po_pdf_page', po_id=po.id, signed=1) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Open in New Tab</a>
+      </div>
+      <iframe src="{{ url_for('po.view_po_pdf_page', po_id=po.id) }}" class="pdf-preview-frame" title="Original PO PDF"></iframe>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/po_review.js') }}"></script>
+{% endblock %}

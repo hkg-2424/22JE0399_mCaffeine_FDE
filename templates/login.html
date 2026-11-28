@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Sign In · PEP Procurement Hub{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center mt-5">
+  <div class="col-md-5 col-lg-4">
+    <div class="pep-card p-4">
+      <div class="mb-4 text-center">
+        <h1 class="h4 fw-bold mb-1">PEP Procurement Hub</h1>
+        <p class="text-muted small mb-0">Internal Purchase Order &amp; Finance Approval Portal</p>
+      </div>
+
+      <form method="post" action="{{ url_for('auth.login_submit') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="next" value="{{ next_url }}">
+
+        <div class="mb-3">
+          <label for="username" class="form-label fw-medium">Username or Email</label>
+          <input type="text" class="form-control" id="username" name="username" placeholder="e.g. creator1" required autofocus>
+        </div>
+
+        <div class="mb-4">
+          <label for="password" class="form-label fw-medium">Password</label>
+          <input type="password" class="form-control" id="password" name="password" required>
+        </div>
+
+        <button type="submit" class="btn btn-pep w-100 py-2 fw-semibold">Sign In</button>
+      </form>
+    </div>
+
+    <div class="pep-card p-3 mt-3 small text-muted">
+      <div class="fw-semibold text-dark mb-1">Authorized Role Model</div>
+      <div><strong>Creators</strong> (<code>creator1</code>, <code>creator2</code>): Upload &amp; submit own POs.</div>
+      <div><strong>Approver</strong> (<code>approver1</code>): Approve or reject submitted POs.</div>
+      <div><strong>Dual-Role</strong> (<code>lead1</code>): Creator + Approver (self-approval blocked).</div>
+    </div>
+  </div>
+</div>
+{% endblock %}

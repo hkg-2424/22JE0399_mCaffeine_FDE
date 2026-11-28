@@ -1,0 +1,184 @@
+{% extends "base.html" %}
+{% block title %}{{ po.po_number or ("PO #" ~ po.id) }} · PEP Procurement Hub{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <a href="{{ url_for('po.dashboard') }}" class="text-decoration-none small">&larr; Back to Dashboard</a>
+    <h1 class="h4 fw-bold mt-1 mb-0">
+      {{ po.po_number or ("Draft PO #" ~ po.id) }}
+      <span class="status-badge status-{{ po.status }} ms-2">{{ po.status }}</span>
+    </h1>
+    <div class="small text-muted mt-1">
+      Created by <strong>{{ po.creator.username }}</strong> · Method: <span class="badge bg-light text-dark border">{{ po.extraction_method }}</span>
+    </div>
+  </div>
+
+  <div class="d-flex gap-2">
+    {% if po_data.permissions.can_edit %}
+      <a href="{{ url_for('po.review_po_page', po_id=po.id) }}" class="btn btn-pep btn-sm">
+        {{ 'Edit & Resubmit' if po.status == 'REJECTED' else 'Edit Draft' }}
+      </a>
+    {% endif %}
+    {% if po.original_pdf_storage_path %}
+      <a href="{{ url_for('po.view_po_pdf_page', po_id=po.id, signed=1) }}" target="_blank" rel="noopener" class="btn btn-outline-secondary btn-sm">Open Original PDF</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if po.status == 'REJECTED' and po.action_history %}
+  {% set last_action = po.action_history[-1] %}
+  {% if last_action.action == 'REJECT' %}
+  <div class="alert alert-danger">
+    <strong>Rejection Reason ({{ last_action.actor.username }} · {{ last_action.server_timestamp|ist }}):</strong>
+    {{ last_action.remark }}
+  </div>
+  {% endif %}
+{% endif %}
+
+<div class="row g-4">
+  <div class="{% if po.original_pdf_storage_path %}col-lg-7{% else %}col-lg-8{% endif %}">
+    <div class="pep-card p-4 mb-4">
+      <h2 class="h6 fw-bold text-uppercase text-muted mb-3">Purchase Order Summary</h2>
+      <div class="row g-3 mb-3">
+        <div class="col-sm-6">
+          <div class="small text-muted">PO Number</div>
+          <div class="fw-semibold">{{ po.po_number or "—" }}</div>
+        </div>
+        <div class="col-sm-6">
+          <div class="small text-muted">PO Date</div>
+          <div class="fw-semibold">{{ po.po_date|ddmmyyyy or "—" }}</div>
+        </div>
+        <div class="col-sm-6">
+          <div class="small text-muted">Vendor</div>
+          <div class="fw-semibold">{{ po.vendor_name or "—" }}</div>
+        </div>
+        <div class="col-sm-6">
+          <div class="small text-muted">Printed Total</div>
+          <div class="fw-bold fs-5">{{ po.document_total_paise|inr }}</div>
+        </div>
+      </div>
+
+      <div class="border rounded p-3 bg-light mb-3">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+          <div>
+            <strong>Financial Validation:</strong>
+            {% if not report.line_items_checked %}
+              <span class="badge bg-info text-dark">Line items not checked</span>
+            {% elif report.is_valid %}
+              <span class="badge bg-success">Passed</span>
+            {% else %}
+              <span class="badge bg-danger">Failed</span>
+            {% endif %}
+          </div>
+          <div class="small">
+            Calculated: <strong>{{ report.calculated_total_paise|inr if report.line_items_checked else "—" }}</strong>
+            {% if report.discrepancy_paise is not none %}
+              · Discrepancy: <strong>{{ report.discrepancy_paise|inr }}</strong>
+            {% endif %}
+          </div>
+        </div>
+        {% if report.general_errors %}
+        <ul class="small text-danger mb-0 mt-2">
+          {% for err in report.general_errors %}<li>{{ err }}</li>{% endfor %}
+        </ul>
+        {% endif %}
+      </div>
+
+      <h3 class="h6 fw-bold text-uppercase text-muted mb-2">Line Items ({{ po.line_items|length }})</h3>
+      {% if po.line_items %}
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead>
+            <tr>
+              <th>SKU</th>
+              <th>Description</th>
+              <th class="text-end">Qty</th>
+              <th class="text-end">Unit Price</th>
+              <th class="text-end">Line Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for li in po.line_items %}
+            <tr>
+              <td>{{ li.sku or "—" }}</td>
+              <td>{{ li.description }}</td>
+              <td class="text-end">{{ li.quantity.normalize() }}</td>
+              <td class="text-end">{{ li.unit_price_paise|inr }}</td>
+              <td class="text-end fw-medium">{{ li.line_total_paise|inr }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="text-muted small mb-0">No line items recorded (header-only PO).</p>
+      {% endif %}
+    </div>
+
+    {% if po_data.permissions.self_approval_blocked %}
+    <div class="alert alert-secondary">
+      <strong>Self-Approval Blocked:</strong> You created this purchase order, so even with Approver permissions you cannot approve or reject it.
+    </div>
+    {% endif %}
+
+    {% if po_data.permissions.can_approve %}
+    <div class="pep-card p-4 mb-4" id="reject-box">
+      <h2 class="h6 fw-bold text-uppercase text-muted mb-3">Finance Decision</h2>
+      <div class="row g-3">
+        <div class="col-md-5">
+          <form method="post" action="{{ url_for('approvals.approve_po_page', po_id=po.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label class="form-label small text-muted">Approval Remark (optional)</label>
+            <input type="text" name="remark" class="form-control form-control-sm mb-2" placeholder="Optional note">
+            <button type="submit" class="btn btn-success w-100">Approve PO</button>
+          </form>
+        </div>
+        <div class="col-md-7">
+          <form method="post" action="{{ url_for('approvals.reject_po_page', po_id=po.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label class="form-label small text-muted">Rejection Reason (required) *</label>
+            <input type="text" name="reason" class="form-control form-control-sm mb-2" placeholder="Explain why this PO is rejected" required>
+            <button type="submit" class="btn btn-outline-danger w-100">Reject PO</button>
+          </form>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="pep-card p-4">
+      <h2 class="h6 fw-bold text-uppercase text-muted mb-3">Audit Action History (Append-Only)</h2>
+      {% if po.action_history %}
+      <div class="audit-timeline">
+        {% for entry in po.action_history %}
+        <div class="audit-item">
+          <div class="d-flex justify-content-between flex-wrap gap-1">
+            <strong>{{ entry.action }}</strong>
+            <span class="small text-muted">{{ entry.server_timestamp|ist }}</span>
+          </div>
+          <div class="small text-muted">Actor: <strong>{{ entry.actor.username }}</strong></div>
+          {% if entry.remark %}
+            <div class="small mt-1 p-2 bg-light rounded border">{{ entry.remark }}</div>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="text-muted small mb-0">No workflow actions recorded yet (PO is still in DRAFT).</p>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if po.original_pdf_storage_path %}
+  <div class="col-lg-5">
+    <div class="pep-card p-3">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="fw-bold small text-uppercase text-muted">Original PDF Document</span>
+        <a href="{{ url_for('po.view_po_pdf_page', po_id=po.id, signed=1) }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Open in New Tab</a>
+      </div>
+      <iframe src="{{ url_for('po.view_po_pdf_page', po_id=po.id) }}" class="pdf-preview-frame" title="Original PO PDF"></iframe>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

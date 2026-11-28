@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Server Error · PEP Procurement Hub{% endblock %}
+{% block content %}
+<div class="pep-card p-4 mx-auto" style="max-width: 600px;">
+  <h1 class="h4 text-danger mb-2">500 — Unexpected Error</h1>
+  <p class="mb-3">{{ message or "An internal server error occurred. No details were lost; please retry." }}</p>
+  {% if g.request_id %}
+    <p class="small text-muted">Request ID: <code>{{ g.request_id }}</code></p>
+  {% endif %}
+  <a href="{{ url_for('po.dashboard') if g.current_user else url_for('auth.login_page') }}" class="btn btn-pep btn-sm">Back to Dashboard</a>
+</div>
+{% endblock %}

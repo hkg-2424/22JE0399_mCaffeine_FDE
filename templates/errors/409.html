@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Conflict · PEP Procurement Hub{% endblock %}
+{% block content %}
+<div class="pep-card p-4 mx-auto" style="max-width: 600px;">
+  <h1 class="h4 text-warning mb-2">409 — Workflow State Conflict</h1>
+  <p class="mb-3">{{ message or "This purchase order cannot transition from its current state." }}</p>
+  <a href="{{ url_for('po.dashboard') }}" class="btn btn-pep btn-sm">Back to Dashboard</a>
+</div>
+{% endblock %}

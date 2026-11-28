@@ -15,16 +15,22 @@ class StorageError(Exception):
     """Raised when object storage upload, download, or signed URL creation fails."""
 
 
+def _cfg_get(config: Any, key: str, default: Any = None) -> Any:
+    if isinstance(config, dict):
+        return config.get(key, default)
+    return getattr(config, key, default)
+
+
 class StorageService:
     """Stores and retrieves original PO PDFs without exposing service credentials."""
 
     def __init__(self, config: Any) -> None:
-        self.backend = getattr(config, "STORAGE_BACKEND", "local")
-        self.supabase_url = getattr(config, "SUPABASE_URL", "").rstrip("/")
-        self.service_key = getattr(config, "SUPABASE_SERVICE_ROLE_KEY", "")
-        self.bucket = getattr(config, "SUPABASE_STORAGE_BUCKET", "purchase-orders")
-        self.signed_ttl = int(getattr(config, "SIGNED_URL_TTL_SECONDS", 300))
-        self.local_dir = Path(getattr(config, "LOCAL_STORAGE_DIR", "local_storage"))
+        self.backend = str(_cfg_get(config, "STORAGE_BACKEND", "local")).lower()
+        self.supabase_url = str(_cfg_get(config, "SUPABASE_URL", "")).rstrip("/")
+        self.service_key = str(_cfg_get(config, "SUPABASE_SERVICE_ROLE_KEY", ""))
+        self.bucket = str(_cfg_get(config, "SUPABASE_STORAGE_BUCKET", "purchase-orders"))
+        self.signed_ttl = int(_cfg_get(config, "SIGNED_URL_TTL_SECONDS", 300))
+        self.local_dir = Path(_cfg_get(config, "LOCAL_STORAGE_DIR", "local_storage"))
 
     def generate_object_path(self) -> str:
         """Generate a safe, collision-free object path independent of user filenames."""

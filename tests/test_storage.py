@@ -84,3 +84,18 @@ def test_supabase_storage_missing_credentials_raises(app):
             assert False, "Expected StorageError"
         except StorageError:
             pass
+
+
+def test_storage_service_reads_flask_config_dict(app):
+    app.config["STORAGE_BACKEND"] = "supabase"
+    app.config["SUPABASE_URL"] = "https://proj.supabase.co"
+    app.config["SUPABASE_SERVICE_ROLE_KEY"] = "key-123"
+    app.config["SUPABASE_STORAGE_BUCKET"] = "purchase-orders"
+    app.config["SIGNED_URL_TTL_SECONDS"] = 180
+
+    svc = StorageService(app.config)
+    assert svc.backend == "supabase"
+    assert svc.supabase_url == "https://proj.supabase.co"
+    assert svc.service_key == "key-123"
+    assert svc.bucket == "purchase-orders"
+    assert svc.signed_ttl == 180

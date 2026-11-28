@@ -6,7 +6,7 @@
 - **Mocked Cloud Storage:** `tests/test_storage.py` verifies Supabase Storage REST upload, signed URL generation, and failure cleanup using a mocked `httpx.Client`.
 - **Unverified Locally (Pending Live Deployment):** Hosted Supabase PostgreSQL concurrency/unique-constraint verification, live Supabase Storage bucket upload/signed URL download, and live Render `/health` + browser smoke verification.
 
-## Test Coverage Matrix (26 Tests)
+## Test Coverage Matrix (27 Tests)
 
 | File | Cases Covered | Status |
 |---|---|---|
@@ -16,4 +16,4 @@
 | `tests/test_validation.py` (6) | `₹`/`Rs.`/`INR` & Indian comma parsing, `DD-MM-YYYY`/`/`/`. `/`DD Mon YYYY` date parsing, global duplicate detection across creators without leaking owner, negative/non-finite inputs, line-math mismatch, ₹1.00 tolerance pass vs ₹1.01 fail, `"Line items not checked"` on header-only PO | Verified locally |
 | `tests/test_pdf_parser.py` (3) | Non-PDF & >5 MB upload rejection, synthetic boxed-grid + `Sr.` + wrapped description extraction, all 4 assignment reference PDFs (`sample_1_digital.pdf`, `sample_2_mismatch.pdf`, `sample_3_resent.pdf`, `sample_4_garbled.pdf`) | Verified locally |
 | `tests/test_browser_flows.py` (2) | End-to-end HTML form login -> PDF upload -> review submit -> approver reject flow, concurrent edit vs submit locking | Verified locally |
-| `tests/test_storage.py` (2) | Supabase Storage upload/signed-URL/delete REST behavior (mocked `httpx`) and missing-credentials `StorageError` | Verified locally |
+| `tests/test_storage.py` (3) | Supabase Storage upload/signed-URL/delete REST behavior (mocked `httpx`), Flask `Config` dict reading, and missing-credentials `StorageError` | Verified locally |

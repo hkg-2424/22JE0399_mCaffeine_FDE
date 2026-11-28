@@ -31,7 +31,12 @@ from services.authorization import (
     login_required_page,
     require_creator_role,
 )
-from services.pdf_parser import PDFUploadError, parse_po_pdf
+from services.ocr_service import DEFAULT_OCR_TIMEOUT_SECONDS, is_nvidia_ocr_configured
+from services.pdf_parser import (
+    PDFUploadError,
+    extract_po_with_nvidia_ocr,
+    parse_po_pdf,
+)
 from services.spa import render_react_spa, should_serve_react_spa
 from services.storage import StorageError, StorageService
 from services.validation import (
@@ -60,6 +65,14 @@ def _storage_service() -> StorageService:
     return StorageService(current_app.config)
 
 
+_EXTRACTION_METHOD_LABELS = {
+    "text_layer": "Text Layer — PyMuPDF",
+    "nvidia_ocr": "AI OCR — NVIDIA Nemotron",
+    "ocr": "AI OCR — NVIDIA Nemotron",
+    "manual": "Manual Entry",
+}
+
+
 def serialize_po(po: PurchaseOrder, viewer: User | None = None) -> dict[str, Any]:
     """Serialize a PurchaseOrder, line items, validation report, and audit history."""
     report = evaluate_po_validation(po)
@@ -86,6 +99,10 @@ def serialize_po(po: PurchaseOrder, viewer: User | None = None) -> dict[str, Any
         "original_filename": po.original_filename,
         "has_pdf": bool(po.original_pdf_storage_path),
         "extraction_method": po.extraction_method,
+        "extraction_method_label": _EXTRACTION_METHOD_LABELS.get(
+            po.extraction_method, po.extraction_method
+        ),
+        "ocr_configured": is_nvidia_ocr_configured(current_app.config),
         "created_at": po.created_at.isoformat() if po.created_at else None,
         "updated_at": po.updated_at.isoformat() if po.updated_at else None,
         "updated_at_ist": format_timestamp_ist(po.updated_at),
@@ -165,12 +182,7 @@ def _create_po_from_upload(user: User, file_storage) -> tuple[PurchaseOrder, str
 
     pdf_bytes = file_storage.read()
     max_bytes = current_app.config["MAX_CONTENT_LENGTH"]
-    extracted = parse_po_pdf(
-        pdf_bytes,
-        max_bytes=max_bytes,
-        allow_ocr=bool(current_app.config.get("OCR_ENABLED", False)),
-        ocr_api_key=str(current_app.config.get("OCR_API_KEY", "helloworld")),
-    )
+    extracted = parse_po_pdf(pdf_bytes, max_bytes=max_bytes)
 
     # Check global PO number duplicate before uploading object to storage (DB constraint still authoritative)
     if extracted.po_number:
@@ -456,8 +468,6 @@ def _reextract_po_from_storage(po: PurchaseOrder) -> tuple[PurchaseOrder, str | 
     extracted = parse_po_pdf(
         pdf_bytes,
         max_bytes=current_app.config["MAX_CONTENT_LENGTH"],
-        allow_ocr=bool(current_app.config.get("OCR_ENABLED", False)),
-        ocr_api_key=str(current_app.config.get("OCR_API_KEY", "helloworld")),
     )
     if not extracted.is_readable:
         return po, extracted.notice or "PDF text layer is unreadable."
@@ -717,6 +727,134 @@ def api_reextract_po(po_id: int):
     payload = serialize_po(refreshed, g.current_user)
     if notice:
         payload["notice"] = notice
+    return jsonify(payload), 200
+
+
+@po_bp.post("/api/pos/<int:po_id>/ocr")
+@login_required_api
+def api_run_nvidia_ocr(po_id: int):
+    """Stage 2: Run consented NVIDIA Nemotron OCR extraction on an unreadable PO PDF."""
+    po = get_authorized_po_for_creator_mutation(g.current_user, po_id)
+    data = request.get_json(silent=True) or {}
+    if data.get("consent") is not True:
+        return (
+            jsonify(
+                {
+                    "error": (
+                        "Explicit user consent is required before sending document images to "
+                        "the external NVIDIA OCR service."
+                    )
+                }
+            ),
+            400,
+        )
+
+    if not po.original_pdf_storage_path:
+        return jsonify({"error": "No original PDF is attached to this purchase order."}), 400
+
+    try:
+        pdf_bytes = _storage_service().download_pdf_bytes(po.original_pdf_storage_path)
+        extracted = extract_po_with_nvidia_ocr(
+            pdf_bytes,
+            max_bytes=current_app.config["MAX_CONTENT_LENGTH"],
+            api_key=str(current_app.config.get("NVIDIA_API_KEY") or ""),
+            enabled=bool(current_app.config.get("NVIDIA_OCR_ENABLED", False)),
+            timeout_seconds=float(
+                current_app.config.get(
+                    "NVIDIA_OCR_TIMEOUT_SECONDS", DEFAULT_OCR_TIMEOUT_SECONDS
+                )
+            ),
+        )
+    except PDFUploadError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except StorageError as exc:
+        return jsonify({"error": str(exc)}), 502
+
+    if extracted.extraction_method == "text_layer":
+        return (
+            jsonify(
+                {
+                    "error": (
+                        "This PDF already has a readable digital text layer; external NVIDIA "
+                        "OCR is only used when PyMuPDF extraction fails."
+                    )
+                }
+            ),
+            400,
+        )
+
+    if not extracted.is_readable:
+        refreshed = get_authorized_po_for_view(g.current_user, po.id)
+        payload = serialize_po(refreshed, g.current_user)
+        payload["ocr_succeeded"] = False
+        payload["fallback_to_manual"] = True
+        if extracted.notice:
+            payload["notice"] = extracted.notice
+        return jsonify(payload), 200
+
+    if extracted.po_number:
+        duplicate_id = db.session.execute(
+            select(PurchaseOrder.id).where(
+                PurchaseOrder.po_number == extracted.po_number,
+                PurchaseOrder.id != po.id,
+            )
+        ).scalar_one_or_none()
+        if duplicate_id is not None:
+            return (
+                jsonify(
+                    {
+                        "error": (
+                            f"PO number '{extracted.po_number}' already exists in the system."
+                        )
+                    }
+                ),
+                409,
+            )
+
+    try:
+        po.po_number = extracted.po_number or po.po_number
+        po.po_date = extracted.po_date or po.po_date
+        po.vendor_name = extracted.vendor_name or po.vendor_name
+        po.document_total_paise = (
+            extracted.document_total_paise
+            if extracted.document_total_paise is not None
+            else po.document_total_paise
+        )
+        po.extraction_method = extracted.extraction_method
+        po.updated_at = utc_now()
+        db.session.execute(delete(POLineItem).where(POLineItem.po_id == po.id))
+        for idx, item in enumerate(extracted.line_items, start=1):
+            db.session.add(
+                POLineItem(
+                    po_id=po.id,
+                    position=idx,
+                    sku=item.sku,
+                    description=item.description or "",
+                    quantity=item.quantity if item.quantity is not None else Decimal("0"),
+                    unit_price_paise=(
+                        item.unit_price_paise if item.unit_price_paise is not None else 0
+                    ),
+                    line_total_paise=(
+                        item.line_total_paise if item.line_total_paise is not None else 0
+                    ),
+                )
+            )
+        db.session.commit()
+        db.session.expire_all()
+    except IntegrityError:
+        db.session.rollback()
+        dup_num = extracted.po_number or po.po_number or ""
+        return (
+            jsonify({"error": f"PO number '{dup_num}' already exists in the system."}),
+            409,
+        )
+
+    refreshed = get_authorized_po_for_view(g.current_user, po.id)
+    payload = serialize_po(refreshed, g.current_user)
+    payload["ocr_succeeded"] = True
+    payload["fallback_to_manual"] = False
+    if extracted.notice:
+        payload["notice"] = extracted.notice
     return jsonify(payload), 200
 
 

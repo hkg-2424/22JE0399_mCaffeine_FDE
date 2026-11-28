@@ -59,7 +59,7 @@ class ParsedLineItem:
 @dataclass
 class PDFExtractionResult:
     is_readable: bool
-    extraction_method: str  # 'text_layer' or 'manual'
+    extraction_method: str  # 'text_layer', 'nvidia_ocr', or 'manual'
     notice: str | None = None
     po_number: str | None = None
     po_date: date | None = None
@@ -444,14 +444,56 @@ def _extract_line_items(rows: list[list[tuple]]) -> list[ParsedLineItem]:
     return items
 
 
+def _extract_structured_po_from_page_words(
+    page_words: list[list[tuple]],
+) -> tuple[dict[str, Any], list[ParsedLineItem], list[str]]:
+    """Run coordinate-aware header and line-item extraction on per-page word tuples."""
+    if not page_words:
+        return (
+            {
+                "po_number": None,
+                "po_date": None,
+                "vendor_name": None,
+                "document_total_paise": None,
+            },
+            [],
+            [],
+        )
+
+    rows_page0 = _cluster_words_into_rows(page_words[0])
+    header = _extract_header_fields(rows_page0)
+
+    all_items: list[ParsedLineItem] = []
+    for words in page_words:
+        page_rows = _cluster_words_into_rows(words)
+        all_items.extend(_extract_line_items(page_rows))
+        if any(
+            header[k] is None
+            for k in ("po_number", "po_date", "vendor_name", "document_total_paise")
+        ):
+            extra_header = _extract_header_fields(page_rows)
+            for key in ("po_number", "po_date", "vendor_name", "document_total_paise"):
+                if header[key] is None and extra_header[key] is not None:
+                    header[key] = extra_header[key]
+
+    warnings: list[str] = []
+    if not header["po_number"]:
+        warnings.append("PO number could not be extracted; please verify manually.")
+    if not header["po_date"]:
+        warnings.append("PO date could not be extracted; please verify manually.")
+    if not header["vendor_name"]:
+        warnings.append("Vendor name could not be extracted; please verify manually.")
+    if header["document_total_paise"] is None:
+        warnings.append("Printed PO total could not be extracted; please verify manually.")
+
+    return header, all_items, warnings
+
+
 def parse_po_pdf(
     pdf_bytes: bytes,
     max_bytes: int = 5 * 1024 * 1024,
-    *,
-    allow_ocr: bool = False,
-    ocr_api_key: str = "helloworld",
 ) -> PDFExtractionResult:
-    """Validate and extract PO header and line items from an uploaded PDF."""
+    """Stage 1: Validate PDF and run primary PyMuPDF text-layer extraction."""
     doc = validate_and_open_pdf(pdf_bytes, max_bytes=max_bytes)
     try:
         full_text_parts = [page.get_text("text") or "" for page in doc]
@@ -459,68 +501,95 @@ def parse_po_pdf(
         is_readable, notice = assess_text_readability(full_text)
 
         if not is_readable:
-            if allow_ocr:
-                from services.ocr import ocr_pdf_pages_to_text, parse_ocr_tab_text
-
-                ocr_text = ocr_pdf_pages_to_text(doc, api_key=ocr_api_key)
-                if ocr_text:
-                    ocr_ok, _ = assess_text_readability(ocr_text)
-                    if ocr_ok:
-                        parsed = parse_ocr_tab_text(ocr_text)
-                        ocr_items = [
-                            ParsedLineItem(
-                                sku=it["sku"],
-                                description=it["description"],
-                                quantity=it["quantity"],
-                                unit_price_paise=it["unit_price_paise"],
-                                line_total_paise=it["line_total_paise"],
-                            )
-                            for it in parsed["line_items"]
-                        ]
-                        return PDFExtractionResult(
-                            is_readable=True,
-                            extraction_method="ocr",
-                            notice="Extracted via OCR from a scanned or garbled-text PDF. Please verify all numbers carefully against the original document.",
-                            po_number=parsed["po_number"],
-                            po_date=parsed["po_date"],
-                            vendor_name=parsed["vendor_name"],
-                            document_total_paise=parsed["document_total_paise"],
-                            line_items=ocr_items,
-                        )
-
             return PDFExtractionResult(
                 is_readable=False,
                 extraction_method="manual",
                 notice=notice,
             )
 
-        all_words_page0 = doc[0].get_text("words")
-        rows_page0 = _cluster_words_into_rows(all_words_page0)
-        header = _extract_header_fields(rows_page0)
-
-        # Collect line items across all pages (usually page 1, supports multi-page POs)
-        all_items: list[ParsedLineItem] = []
-        for page in doc:
-            page_rows = _cluster_words_into_rows(page.get_text("words"))
-            all_items.extend(_extract_line_items(page_rows))
-            if header["document_total_paise"] is None:
-                extra_header = _extract_header_fields(page_rows)
-                header["document_total_paise"] = extra_header["document_total_paise"]
-
-        warnings: list[str] = []
-        if not header["po_number"]:
-            warnings.append("PO number could not be extracted; please verify manually.")
-        if not header["po_date"]:
-            warnings.append("PO date could not be extracted; please verify manually.")
-        if not header["vendor_name"]:
-            warnings.append("Vendor name could not be extracted; please verify manually.")
-        if header["document_total_paise"] is None:
-            warnings.append("Printed PO total could not be extracted; please verify manually.")
+        page_words = [page.get_text("words") for page in doc]
+        header, all_items, warnings = _extract_structured_po_from_page_words(page_words)
 
         return PDFExtractionResult(
             is_readable=True,
             extraction_method="text_layer",
             notice=None,
+            po_number=header["po_number"],
+            po_date=header["po_date"],
+            vendor_name=header["vendor_name"],
+            document_total_paise=header["document_total_paise"],
+            line_items=all_items,
+            warnings=warnings,
+        )
+    finally:
+        doc.close()
+
+
+def extract_po_with_nvidia_ocr(
+    pdf_bytes: bytes,
+    *,
+    max_bytes: int = 5 * 1024 * 1024,
+    api_key: str,
+    enabled: bool,
+    timeout_seconds: float = 25.0,
+) -> PDFExtractionResult:
+    """Stage 2: Consented NVIDIA Nemotron OCR fallback when Stage 1 PyMuPDF text is unusable."""
+    from services.ocr_service import run_nvidia_ocr_on_document
+
+    doc = validate_and_open_pdf(pdf_bytes, max_bytes=max_bytes)
+    try:
+        full_text_parts = [page.get_text("text") or "" for page in doc]
+        full_text = "\n".join(full_text_parts)
+        is_readable, _ = assess_text_readability(full_text)
+        if is_readable:
+            page_words = [page.get_text("words") for page in doc]
+            header, all_items, warnings = _extract_structured_po_from_page_words(page_words)
+            return PDFExtractionResult(
+                is_readable=True,
+                extraction_method="text_layer",
+                notice=None,
+                po_number=header["po_number"],
+                po_date=header["po_date"],
+                vendor_name=header["vendor_name"],
+                document_total_paise=header["document_total_paise"],
+                line_items=all_items,
+                warnings=warnings,
+            )
+
+        ocr_outcome = run_nvidia_ocr_on_document(
+            doc,
+            api_key=api_key,
+            enabled=enabled,
+            timeout_seconds=timeout_seconds,
+        )
+        if not ocr_outcome.succeeded:
+            return PDFExtractionResult(
+                is_readable=False,
+                extraction_method="manual",
+                notice=ocr_outcome.user_message,
+            )
+
+        ocr_readable, _ocr_notice = assess_text_readability(ocr_outcome.full_text)
+        if not ocr_readable:
+            return PDFExtractionResult(
+                is_readable=False,
+                extraction_method="manual",
+                notice=(
+                    "NVIDIA OCR could not extract recognizable purchase order fields from "
+                    "this document. The original PDF is preserved — please enter details manually."
+                ),
+            )
+
+        header, all_items, warnings = _extract_structured_po_from_page_words(
+            ocr_outcome.page_words
+        )
+        return PDFExtractionResult(
+            is_readable=True,
+            extraction_method="nvidia_ocr",
+            notice=(
+                "Extracted via AI OCR (NVIDIA Nemotron). Review all header fields and line "
+                "items against the original PDF before submitting."
+            ),
             po_number=header["po_number"],
             po_date=header["po_date"],
             vendor_name=header["vendor_name"],

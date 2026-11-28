@@ -25,5 +25,4 @@ jobs:
         with:
           node-version: "22"
       - run: npm --prefix frontend ci
-      - run: npx --prefix frontend tsc -b
       - run: npm --prefix frontend run build

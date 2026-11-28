@@ -24,7 +24,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/context/AuthContext";
-import { api, ApiError, formatINRFromPaise } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  formatExtractionMethod,
+  formatINRFromPaise,
+} from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { DashboardResponse, POStatus, PurchaseOrder } from "@/types/po";
 
@@ -429,7 +434,9 @@ export function DashboardPage() {
                             {po.po_number || `PO #${po.id}`}
                           </span>
                           <StatusBadge status={po.status} />
-                          <Badge>{po.extraction_method}</Badge>
+                          <Badge>
+                            {formatExtractionMethod(po.extraction_method, po.extraction_method_label)}
+                          </Badge>
                           {po.permissions.self_approval_blocked && (
                             <Badge variant="rejected">
                               <Lock className="h-3 w-3" />
@@ -587,7 +594,8 @@ export function DashboardPage() {
                               {po.po_number || `Draft #${po.id}`}
                             </div>
                             <div className="text-[11px] text-[var(--text-muted)]">
-                              {po.extraction_method} · {po.line_items.length} item(s)
+                              {formatExtractionMethod(po.extraction_method, po.extraction_method_label)} ·{" "}
+                              {po.line_items.length} item(s)
                             </div>
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap text-xs">

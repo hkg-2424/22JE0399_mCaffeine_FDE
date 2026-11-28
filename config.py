@@ -74,8 +74,11 @@ class Config:
     LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
     BCRYPT_ROUNDS = int(os.environ.get("BCRYPT_ROUNDS", "12"))
     SERVE_REACT_SPA = _as_bool(os.environ.get("SERVE_REACT_SPA"), default=True)
-    OCR_ENABLED = _as_bool(os.environ.get("OCR_ENABLED"), default=True)
-    OCR_API_KEY = os.environ.get("OCR_API_KEY", "helloworld")
+    NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "").strip()
+    NVIDIA_OCR_ENABLED = _as_bool(os.environ.get("NVIDIA_OCR_ENABLED"), default=False)
+    NVIDIA_OCR_TIMEOUT_SECONDS = float(
+        os.environ.get("NVIDIA_OCR_TIMEOUT_SECONDS", "25")
+    )
 
     # Demo credential defaults (used only by seed script when env vars are set or in dev)
     DEMO_CREATOR1_PASSWORD = os.environ.get("DEMO_CREATOR1_PASSWORD", "PepCreator1!2026")
@@ -95,7 +98,9 @@ class TestingConfig(Config):
     STORAGE_BACKEND = "local"
     BCRYPT_ROUNDS = 4
     SERVE_REACT_SPA = False
-    OCR_ENABLED = False
+    NVIDIA_API_KEY = ""
+    NVIDIA_OCR_ENABLED = False
+    NVIDIA_OCR_TIMEOUT_SECONDS = 5.0
     DEMO_CREATOR1_PASSWORD = "TestCreator1!2026"
     DEMO_CREATOR2_PASSWORD = "TestCreator2!2026"
     DEMO_APPROVER1_PASSWORD = "TestApprover1!2026"

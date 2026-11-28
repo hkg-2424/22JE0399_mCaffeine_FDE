@@ -1,43 +1,110 @@
-"""Tests for optional lightweight OCR extraction, fallback, and financial validation."""
+"""Tests for Stage 1 PyMuPDF -> Stage 2 NVIDIA Nemotron OCR -> Stage 3 Manual Entry pipeline."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import httpx
+import pytest
+from sqlalchemy import func, select
 
-from services.pdf_parser import parse_po_pdf
+from models import PurchaseOrder, db
+from services import ocr_service
+from services.pdf_parser import PDFUploadError, extract_po_with_nvidia_ocr, parse_po_pdf
 from services.validation import validate_purchase_order
+from tests.conftest import api_post, api_upload, auth_client
 
 REF_DIR = Path(__file__).resolve().parent.parent / "reference"
 
-SAMPLE_4_OCR_TAB_TEXT = """PEP BRANDS\tPURCHASE ORDER
-Procurement Department\tOriginal for Vendor
-Purchase Order No.\tOrder Date\tCurrency
-PO-2026-005\t22/11/2026\tINR (Rs.)
-SUPPLIER\tDELIVER TO
-Green Leaf Naturals\tPEP Brands - Bhiwandi Warehouse
-Sr.\tItem Code\tItem Description\tQty\tRate (Rs.)\tAmount (Rs.)
-1\tHY-305\tNiacinamide Face Toner 150ml\t600\t88.00\t52,800.00
-2\tHY-311\tCeramide Moisturiser 50g\t450\t132.00\t59,400.00
-MC-042\tCoffee Lip Balm 4.5g\t1,200\t28.50\t34,200.00
-4\tHY-320\tHyaluronic Sheet Mask 25ml\t1,000\t45.00\t45,000.00
-Amount in words: Rupees One Lakh Ninety-One Thousand Four Hundred Only\tGrand Total\tRs. 1,91,400.00
-"""
+
+def _build_sample_4_nvidia_detections(*, total_override: str = "1,91,400.00", po_num: str = "PO-2026-005"):
+    """Construct realistic normalized NVIDIA Nemotron OCR word detections matching Sample 4 layout."""
+    # Normalized coordinates on A4 (0..1 x, 0..1 y); aligned cleanly to PDF parser column geometry
+    tokens: list[tuple[float, float, float, float, str]] = [
+        # Title & header row 1
+        (0.08, 0.06, 0.14, 0.08, "PEP"),
+        (0.15, 0.06, 0.24, 0.08, "BRANDS"),
+        (0.62, 0.06, 0.74, 0.08, "PURCHASE"),
+        (0.75, 0.06, 0.84, 0.08, "ORDER"),
+        # Labels row 2
+        (0.08, 0.12, 0.26, 0.135, "Purchase Order No."),
+        (0.42, 0.12, 0.54, 0.135, "Order Date"),
+        (0.72, 0.12, 0.84, 0.135, "Currency"),
+        # Values row 3
+        (0.08, 0.145, 0.23, 0.16, po_num),
+        (0.42, 0.145, 0.54, 0.16, "22/11/2026"),
+        (0.72, 0.145, 0.83, 0.16, "INR (Rs.)"),
+        # Supplier row 4 & 5
+        (0.08, 0.20, 0.20, 0.215, "SUPPLIER"),
+        (0.55, 0.20, 0.69, 0.215, "DELIVER TO"),
+        (0.08, 0.225, 0.30, 0.24, "Green Leaf Naturals"),
+        (0.55, 0.225, 0.86, 0.24, "PEP Brands - Bhiwandi Warehouse"),
+        # Table header
+        (0.07, 0.32, 0.10, 0.335, "Sr."),
+        (0.13, 0.32, 0.22, 0.335, "Item Code"),
+        (0.27, 0.32, 0.45, 0.335, "Item Description"),
+        (0.58, 0.32, 0.62, 0.335, "Qty"),
+        (0.68, 0.32, 0.78, 0.335, "Rate (Rs.)"),
+        (0.82, 0.32, 0.93, 0.335, "Amount (Rs.)"),
+        # Line 1
+        (0.07, 0.36, 0.09, 0.375, "1"),
+        (0.13, 0.36, 0.21, 0.375, "HY-305"),
+        (0.27, 0.36, 0.54, 0.375, "Niacinamide Face Toner 150ml"),
+        (0.58, 0.36, 0.62, 0.375, "600"),
+        (0.69, 0.36, 0.76, 0.375, "88.00"),
+        (0.83, 0.36, 0.92, 0.375, "52,800.00"),
+        # Line 2
+        (0.07, 0.40, 0.09, 0.415, "2"),
+        (0.13, 0.40, 0.21, 0.415, "HY-311"),
+        (0.27, 0.40, 0.51, 0.415, "Ceramide Moisturiser 50g"),
+        (0.58, 0.40, 0.62, 0.415, "450"),
+        (0.69, 0.40, 0.77, 0.415, "132.00"),
+        (0.83, 0.40, 0.92, 0.415, "59,400.00"),
+        # Line 3
+        (0.07, 0.44, 0.09, 0.455, "3"),
+        (0.13, 0.44, 0.21, 0.455, "MC-042"),
+        (0.27, 0.44, 0.49, 0.455, "Coffee Lip Balm 4.5g"),
+        (0.58, 0.44, 0.63, 0.455, "1,200"),
+        (0.69, 0.44, 0.76, 0.455, "28.50"),
+        (0.83, 0.44, 0.92, 0.455, "34,200.00"),
+        # Line 4
+        (0.07, 0.48, 0.09, 0.495, "4"),
+        (0.13, 0.48, 0.21, 0.495, "HY-320"),
+        (0.27, 0.48, 0.52, 0.495, "Hyaluronic Sheet Mask 25ml"),
+        (0.58, 0.48, 0.63, 0.495, "1,000"),
+        (0.69, 0.48, 0.76, 0.495, "45.00"),
+        (0.83, 0.48, 0.92, 0.495, "45,000.00"),
+        # Grand Total footer
+        (0.65, 0.56, 0.78, 0.58, "Grand Total"),
+        (0.82, 0.56, 0.93, 0.58, f"Rs. {total_override}"),
+    ]
+    return {
+        "model": "nvidia/nemotron-ocr-v2",
+        "data": [
+            {
+                "index": 0,
+                "text_detections": [
+                    {
+                        "text": text,
+                        "confidence": 0.98,
+                        "bounding_box": [x0, y0, x1, y1],
+                    }
+                    for x0, y0, x1, y1, text in tokens
+                ],
+            }
+        ],
+    }
 
 
-def test_ocr_extracts_sample_4_and_passes_validation(monkeypatch):
-    if not (REF_DIR / "sample_4_garbled.pdf").exists():
-        return
-
+def _patch_fake_nvidia_client(monkeypatch, *, status_code: int = 200, payload: dict | None = None, exc: Exception | None = None, capture: list | None = None):
     class FakeResp:
-        status_code = 200
+        def __init__(self):
+            self.status_code = status_code
 
         def json(self):
-            return {
-                "IsErroredOnProcessing": False,
-                "ParsedResults": [{"ParsedText": SAMPLE_4_OCR_TAB_TEXT}],
-            }
+            if payload is None:
+                raise ValueError("Invalid JSON")
+            return payload
 
     class FakeClient:
         def __init__(self, *args, **kwargs):
@@ -49,117 +116,248 @@ def test_ocr_extracts_sample_4_and_passes_validation(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def post(self, *args, **kwargs):
+        def post(self, url, headers=None, json=None, **kwargs):
+            if capture is not None:
+                capture.append({"url": url, "headers": headers, "json": json})
+            if exc is not None:
+                raise exc
             return FakeResp()
 
     monkeypatch.setattr(httpx, "Client", FakeClient)
 
-    pdf_bytes = (REF_DIR / "sample_4_garbled.pdf").read_bytes()
-    res = parse_po_pdf(pdf_bytes, allow_ocr=True, ocr_api_key="test-key")
-    assert res.is_readable is True
-    assert res.extraction_method == "ocr"
-    assert res.po_number == "PO-2026-005"
-    assert res.po_date.isoformat() == "2026-11-22"
-    assert res.vendor_name == "Green Leaf Naturals"
-    assert res.document_total_paise == 19140000
-    assert len(res.line_items) == 4
 
-    rep = validate_purchase_order(
-        po_number=res.po_number,
-        po_date=res.po_date,
-        vendor_name=res.vendor_name,
-        document_total_paise=res.document_total_paise,
-        line_items=[
-            {
-                "sku": it.sku,
-                "description": it.description,
-                "quantity": it.quantity,
-                "unit_price_paise": it.unit_price_paise,
-                "line_total_paise": it.line_total_paise,
-            }
-            for it in res.line_items
-        ],
-        check_duplicate_db=False,
-    )
-    assert rep.is_valid is True
+def test_digital_samples_never_trigger_nvidia_ocr(app, monkeypatch):
+    if not (REF_DIR / "sample_1_digital.pdf").exists():
+        return
+
+    app.config["NVIDIA_OCR_ENABLED"] = True
+    app.config["NVIDIA_API_KEY"] = "nvapi-secret-test-key"
+
+    calls: list = []
+
+    def _forbidden_ocr(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise AssertionError("NVIDIA OCR must NEVER be called for readable digital PDFs")
+
+    monkeypatch.setattr(ocr_service, "run_nvidia_ocr_on_document", _forbidden_ocr)
+
+    c1 = auth_client(app, "creator1")
+    c2 = auth_client(app, "creator2")
+
+    # Sample 1: readable digital PDF -> text_layer only
+    r1 = api_upload(c1, "/api/pos/upload", (REF_DIR / "sample_1_digital.pdf").read_bytes(), "sample_1_digital.pdf")
+    assert r1.status_code == 201
+    d1 = r1.get_json()
+    assert d1["extraction_method"] == "text_layer"
+    assert d1["po_number"] == "PO-2026-001"
+
+    # Explicit /ocr call on readable digital PO must also refuse Stage 2 OCR
+    ocr_on_digital = api_post(c1, f"/api/pos/{d1['id']}/ocr", {"consent": True})
+    assert ocr_on_digital.status_code == 400
+    assert "readable digital text layer" in ocr_on_digital.get_json()["error"].lower()
+
+    # Sample 2: mismatch digital PDF -> text_layer only, discrepancy flagged, OCR not called
+    r2 = api_upload(c1, "/api/pos/upload", (REF_DIR / "sample_2_mismatch.pdf").read_bytes(), "sample_2_mismatch.pdf")
+    assert r2.status_code == 201
+    assert r2.get_json()["extraction_method"] == "text_layer"
+
+    # Sample 3: duplicate PO -> 409 immediately via PyMuPDF, OCR not called
+    r3 = api_upload(c2, "/api/pos/upload", (REF_DIR / "sample_3_resent.pdf").read_bytes(), "sample_3_resent.pdf")
+    assert r3.status_code == 409
+
+    # Upload Sample 4: must NOT auto-send to NVIDIA OCR without explicit consent!
+    r4 = api_upload(c2, "/api/pos/upload", (REF_DIR / "sample_4_garbled.pdf").read_bytes(), "sample_4_garbled.pdf")
+    assert r4.status_code == 201
+    d4 = r4.get_json()
+    assert d4["extraction_method"] == "manual"
+    assert d4["line_items"] == []
+
+    # Calling /ocr without consent=True must be rejected without calling NVIDIA
+    no_consent = api_post(c2, f"/api/pos/{d4['id']}/ocr", {"consent": False})
+    assert no_consent.status_code == 400
+    assert "consent" in no_consent.get_json()["error"].lower()
+    assert calls == []
 
 
-def test_ocr_failure_falls_back_to_manual(monkeypatch):
+def test_sample_4_consented_nvidia_ocr_flow_and_submit(app, monkeypatch):
     if not (REF_DIR / "sample_4_garbled.pdf").exists():
         return
 
-    class FailingClient:
-        def __init__(self, *args, **kwargs):
-            pass
+    app.config["NVIDIA_OCR_ENABLED"] = True
+    app.config["NVIDIA_API_KEY"] = "nvapi-secret-test-key"
+    app.config["NVIDIA_OCR_TIMEOUT_SECONDS"] = 20.0
 
-        def __enter__(self):
-            return self
+    captured: list = []
+    _patch_fake_nvidia_client(
+        monkeypatch,
+        status_code=200,
+        payload=_build_sample_4_nvidia_detections(),
+        capture=captured,
+    )
 
-        def __exit__(self, *args):
-            return False
+    c2 = auth_client(app, "creator2")
+    a1 = auth_client(app, "approver1")
 
-        def post(self, *args, **kwargs):
-            raise httpx.ConnectError("OCR unreachable")
+    up = api_upload(c2, "/api/pos/upload", (REF_DIR / "sample_4_garbled.pdf").read_bytes(), "sample_4_garbled.pdf")
+    assert up.status_code == 201
+    po_id = up.get_json()["id"]
+    assert up.get_json()["extraction_method"] == "manual"
+    assert len(captured) == 0
 
-    monkeypatch.setattr(httpx, "Client", FailingClient)
+    ocr_resp = api_post(c2, f"/api/pos/{po_id}/ocr", {"consent": True})
+    assert ocr_resp.status_code == 200
+    data = ocr_resp.get_json()
 
-    pdf_bytes = (REF_DIR / "sample_4_garbled.pdf").read_bytes()
-    res = parse_po_pdf(pdf_bytes, allow_ocr=True, ocr_api_key="test-key")
-    assert res.is_readable is False
-    assert res.extraction_method == "manual"
-    assert res.po_number is None
-    assert res.line_items == []
+    assert len(captured) == 1
+    assert captured[0]["url"] == ocr_service.NVIDIA_OCR_ENDPOINT
+    assert captured[0]["headers"]["Authorization"] == "Bearer nvapi-secret-test-key"
+    assert captured[0]["json"]["input"][0]["type"] == "image_url"
+    assert captured[0]["json"]["input"][0]["url"].startswith("data:image/png;base64,")
+    assert captured[0]["json"]["merge_levels"] == ["word"]
+
+    assert data["ocr_succeeded"] is True
+    assert data["extraction_method"] == "nvidia_ocr"
+    assert data["extraction_method_label"] == "AI OCR — NVIDIA Nemotron"
+    assert data["po_number"] == "PO-2026-005"
+    assert data["po_date"] == "2026-11-22"
+    assert data["vendor_name"] == "Green Leaf Naturals"
+    assert data["document_total_paise"] == 19140000
+    assert len(data["line_items"]) == 4
+    assert data["validation"]["is_valid"] is True
+
+    # Ensure API key never leaks anywhere in serialized response
+    serialized_str = str(data)
+    assert "nvapi-secret-test-key" not in serialized_str
+
+    # Submit and approve end-to-end
+    sub = api_post(c2, f"/api/pos/{po_id}/submit", {"remark": "Verified after NVIDIA OCR"})
+    assert sub.status_code == 200
+    assert sub.get_json()["status"] == "SUBMITTED"
+
+    # Approver can approve the OCR-extracted PO cleanly; creator gets 409 lock calling OCR after submit
+    assert api_post(c2, f"/api/pos/{po_id}/ocr", {"consent": True}).status_code == 409
+    app_resp = api_post(a1, f"/api/pos/{po_id}/approve", {"remark": "Approved"})
+    assert app_resp.status_code == 200
+    assert app_resp.get_json()["status"] == "APPROVED"
 
 
-def test_ocr_digit_misread_caught_by_financial_validation(monkeypatch):
+def test_nvidia_ocr_output_subject_to_math_and_duplicate_validation(app, monkeypatch):
     if not (REF_DIR / "sample_4_garbled.pdf").exists():
         return
 
-    corrupted_ocr = SAMPLE_4_OCR_TAB_TEXT.replace("Rs. 1,91,400.00", "Rs. 1,99,400.00")
+    app.config["NVIDIA_OCR_ENABLED"] = True
+    app.config["NVIDIA_API_KEY"] = "nvapi-secret-test-key"
 
-    class FakeResp:
-        status_code = 200
+    c1 = auth_client(app, "creator1")
+    c2 = auth_client(app, "creator2")
 
-        def json(self):
-            return {
-                "IsErroredOnProcessing": False,
-                "ParsedResults": [{"ParsedText": corrupted_ocr}],
-            }
+    # Existing digital PO PO-2026-001 from creator1
+    r1 = api_upload(c1, "/api/pos/upload", (REF_DIR / "sample_1_digital.pdf").read_bytes(), "sample_1_digital.pdf")
+    assert r1.status_code == 201
 
-    class FakeClient:
-        def __init__(self, *args, **kwargs):
-            pass
+    # creator2 uploads Sample 4
+    r4 = api_upload(c2, "/api/pos/upload", (REF_DIR / "sample_4_garbled.pdf").read_bytes(), "sample_4_garbled.pdf")
+    assert r4.status_code == 201
+    po_id = r4.get_json()["id"]
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def post(self, *args, **kwargs):
-            return FakeResp()
-
-    monkeypatch.setattr(httpx, "Client", FakeClient)
-
-    pdf_bytes = (REF_DIR / "sample_4_garbled.pdf").read_bytes()
-    res = parse_po_pdf(pdf_bytes, allow_ocr=True, ocr_api_key="test-key")
-    assert res.extraction_method == "ocr"
-    rep = validate_purchase_order(
-        po_number=res.po_number,
-        po_date=res.po_date,
-        vendor_name=res.vendor_name,
-        document_total_paise=res.document_total_paise,
-        line_items=[
-            {
-                "sku": it.sku,
-                "description": it.description,
-                "quantity": it.quantity,
-                "unit_price_paise": it.unit_price_paise,
-                "line_total_paise": it.line_total_paise,
-            }
-            for it in res.line_items
-        ],
-        check_duplicate_db=False,
+    # Case A: NVIDIA OCR returns duplicate PO number -> blocked with 409 without leaking creator1 identity
+    _patch_fake_nvidia_client(
+        monkeypatch,
+        status_code=200,
+        payload=_build_sample_4_nvidia_detections(po_num="PO-2026-001"),
     )
-    assert rep.is_valid is False
-    assert rep.discrepancy_paise == 800000
+    dup_resp = api_post(c2, f"/api/pos/{po_id}/ocr", {"consent": True})
+    assert dup_resp.status_code == 409
+    err_msg = dup_resp.get_json()["error"]
+    assert "already exists" in err_msg.lower()
+    assert "creator1" not in err_msg.lower()
+
+    # Case B: NVIDIA OCR misreads Grand Total -> saved with mismatch flagged, submit blocked with 400
+    _patch_fake_nvidia_client(
+        monkeypatch,
+        status_code=200,
+        payload=_build_sample_4_nvidia_detections(total_override="1,99,400.00", po_num="PO-2026-005"),
+    )
+    mis_resp = api_post(c2, f"/api/pos/{po_id}/ocr", {"consent": True})
+    assert mis_resp.status_code == 200
+    mis_data = mis_resp.get_json()
+    assert mis_data["extraction_method"] == "nvidia_ocr"
+    assert mis_data["validation"]["is_valid"] is False
+    assert mis_data["validation"]["discrepancy_paise"] == 800000
+    assert api_post(c2, f"/api/pos/{po_id}/submit").status_code == 400
+
+
+@pytest.mark.parametrize(
+    "scenario,enabled,api_key,status_code,payload,exc",
+    [
+        ("disabled", False, "nvapi-key", 200, None, None),
+        ("missing_key", True, "", 200, None, None),
+        ("timeout", True, "nvapi-key", 200, None, httpx.ReadTimeout("Timed out")),
+        ("quota_429", True, "nvapi-key", 429, {"detail": "Too many requests"}, None),
+        ("server_502", True, "nvapi-key", 502, {"detail": "Upstream error"}, None),
+        (
+            "unusable_garbled_output",
+            True,
+            "nvapi-key",
+            200,
+            {"data": [{"index": 0, "text_detections": [{"text": "??? !!!", "bounding_box": [0.1, 0.1, 0.2, 0.2]}]}]},
+            None,
+        ),
+    ],
+)
+def test_nvidia_ocr_failures_fall_back_safely_to_manual(
+    app, monkeypatch, scenario, enabled, api_key, status_code, payload, exc
+):
+    if not (REF_DIR / "sample_4_garbled.pdf").exists():
+        return
+
+    app.config["NVIDIA_OCR_ENABLED"] = enabled
+    app.config["NVIDIA_API_KEY"] = api_key
+    _patch_fake_nvidia_client(monkeypatch, status_code=status_code, payload=payload, exc=exc)
+
+    c2 = auth_client(app, "creator2")
+    up = api_upload(c2, "/api/pos/upload", (REF_DIR / "sample_4_garbled.pdf").read_bytes(), "sample_4_garbled.pdf")
+    assert up.status_code == 201
+    po_id = up.get_json()["id"]
+
+    res = api_post(c2, f"/api/pos/{po_id}/ocr", {"consent": True})
+    assert res.status_code == 200
+    data = res.get_json()
+    assert data["ocr_succeeded"] is False
+    assert data["fallback_to_manual"] is True
+    assert data["extraction_method"] == "manual"
+    assert data["has_pdf"] is True
+    assert data.get("notice")
+    assert c2.get(f"/api/pos/{po_id}/pdf").status_code == 200
+
+
+def test_nvidia_ocr_auth_and_invalid_pdf_guards(app, monkeypatch):
+    if not (REF_DIR / "sample_4_garbled.pdf").exists():
+        return
+
+    c1 = auth_client(app, "creator1")
+    c2 = auth_client(app, "creator2")
+    a1 = auth_client(app, "approver1")
+
+    r4 = api_upload(c2, "/api/pos/upload", (REF_DIR / "sample_4_garbled.pdf").read_bytes(), "sample_4_garbled.pdf")
+    po_id = r4.get_json()["id"]
+
+    # Another creator and approver cannot trigger OCR on creator2's private DRAFT PO
+    assert api_post(c1, f"/api/pos/{po_id}/ocr", {"consent": True}).status_code == 404
+    assert api_post(a1, f"/api/pos/{po_id}/ocr", {"consent": True}).status_code in (403, 404)
+
+    # Direct call on invalid PDF bytes never runs OCR and raises PDFUploadError
+    called = False
+
+    def _spy(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("Should not reach OCR")
+
+    monkeypatch.setattr(ocr_service, "run_nvidia_ocr_on_document", _spy)
+    with pytest.raises(PDFUploadError):
+        extract_po_with_nvidia_ocr(b"not a pdf", api_key="nvapi-key", enabled=True)
+    assert called is False
+    assert parse_po_pdf((REF_DIR / "sample_4_garbled.pdf").read_bytes()).extraction_method == "manual"
+    with app.app_context():
+        assert db.session.execute(select(func.count(PurchaseOrder.id))).scalar_one() == 1

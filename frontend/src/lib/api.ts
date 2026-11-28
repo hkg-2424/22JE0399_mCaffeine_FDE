@@ -134,6 +134,16 @@ export const api = {
     }),
   reextractPO: (id: number) =>
     request<PurchaseOrder>(`/api/pos/${id}/reextract`, { method: "POST" }),
+  runNvidiaOcr: (id: number) =>
+    request<
+      PurchaseOrder & {
+        ocr_succeeded?: boolean;
+        fallback_to_manual?: boolean;
+      }
+    >(`/api/pos/${id}/ocr`, {
+      method: "POST",
+      body: JSON.stringify({ consent: true }),
+    }),
   submitPO: (id: number, remark?: string) =>
     request<PurchaseOrder>(`/api/pos/${id}/submit`, {
       method: "POST",
@@ -200,4 +210,22 @@ export function parseNumericInput(val: string | number | null | undefined): numb
   if (!cleaned) return NaN;
   const num = Number(cleaned);
   return Number.isFinite(num) ? num : NaN;
+}
+
+export function formatExtractionMethod(
+  method: string | null | undefined,
+  label?: string | null
+): string {
+  if (label && label.trim()) return label;
+  switch (method) {
+    case "text_layer":
+      return "Text Layer — PyMuPDF";
+    case "nvidia_ocr":
+    case "ocr":
+      return "AI OCR — NVIDIA Nemotron";
+    case "manual":
+      return "Manual Entry";
+    default:
+      return method || "Manual Entry";
+  }
 }

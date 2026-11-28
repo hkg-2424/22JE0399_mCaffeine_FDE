@@ -20,7 +20,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, ApiError, formatINRFromPaise, formatQuantityPlain } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  formatExtractionMethod,
+  formatINRFromPaise,
+  formatQuantityPlain,
+} from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { PurchaseOrder } from "@/types/po";
 
@@ -75,7 +81,9 @@ export function PODetailPage() {
                   {po.po_number || `Draft PO #${po.id}`}
                 </h1>
                 <StatusBadge status={po.status} />
-                <Badge variant="accent">{po.extraction_method}</Badge>
+                <Badge variant="accent">
+                  {formatExtractionMethod(po.extraction_method, po.extraction_method_label)}
+                </Badge>
                 <span className="text-xs text-[var(--text-muted)]">
                   Created by <strong>{po.creator_username}</strong>
                 </span>

@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  ScanText,
   Send,
   Trash2,
 } from "lucide-react";
@@ -24,6 +25,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   api,
   ApiError,
+  formatExtractionMethod,
   formatINRPlainFromNumber,
   formatQuantityPlain,
   parseNumericInput,
@@ -48,6 +50,8 @@ export function POReviewPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [reextracting, setReextracting] = useState(false);
+  const [runningOcr, setRunningOcr] = useState(false);
+  const [manualFallbackChosen, setManualFallbackChosen] = useState(false);
 
   const [poNumber, setPoNumber] = useState("");
   const [poDate, setPoDate] = useState("");
@@ -249,6 +253,33 @@ export function POReviewPage() {
     }
   };
 
+  const handleRunNvidiaOcr = async () => {
+    setRunningOcr(true);
+    try {
+      const refreshed = await api.runNvidiaOcr(poId);
+      hydrateFromPO(refreshed);
+      if (refreshed.ocr_succeeded === false || refreshed.fallback_to_manual) {
+        setManualFallbackChosen(true);
+        toast.warning(
+          refreshed.notice ||
+            "NVIDIA OCR did not return usable fields. Original PDF is preserved — please enter details manually."
+        );
+      } else {
+        setManualFallbackChosen(false);
+        toast.success(
+          refreshed.notice ||
+            "Extracted PO fields with NVIDIA Nemotron OCR. Verify numbers before submitting."
+        );
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError ? err.message : "NVIDIA OCR request failed. Enter details manually."
+      );
+    } finally {
+      setRunningOcr(false);
+    }
+  };
+
   const lastRejection = po?.action_history
     .slice()
     .reverse()
@@ -275,7 +306,9 @@ export function POReviewPage() {
                   Review {po.po_number || `Draft #${po.id}`}
                 </h1>
                 <StatusBadge status={po.status} />
-                <Badge variant="accent">{po.extraction_method}</Badge>
+                <Badge variant="accent">
+                  {formatExtractionMethod(po.extraction_method, po.extraction_method_label)}
+                </Badge>
                 {po.original_filename && (
                   <span className="text-xs font-mono-num text-[var(--text-muted)]">
                     {po.original_filename}
@@ -328,14 +361,88 @@ export function POReviewPage() {
               </div>
             )}
 
-            {po.extraction_method === "manual" && rows.length === 0 && (
-              <div className="rounded-xl border border-amber-500/30 bg-[var(--warning-bg)] p-4 text-sm text-[var(--warning)] flex items-start gap-3">
-                <Info className="h-5 w-5 shrink-0 mt-0.5" />
+            {po.extraction_method === "manual" && po.has_pdf && !manualFallbackChosen && (
+              <div
+                className="rounded-xl border border-amber-500/35 bg-[var(--warning-bg)] p-4 text-sm text-[var(--warning)] space-y-3"
+                data-testid="nvidia-ocr-consent-prompt"
+              >
+                <div className="flex items-start gap-3">
+                  <ScanText className="h-5 w-5 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <div className="font-semibold">
+                      Unreadable PDF Text Layer — Choose Extraction Method
+                    </div>
+                    <p className="text-xs leading-relaxed">
+                      This document contains an unreadable text layer. You can use NVIDIA-powered
+                      OCR to extract its contents or enter the details manually.
+                    </p>
+                    <p className="text-[11px] opacity-90">
+                      Consent notice: Choosing{" "}
+                      <strong>Extract using OCR</strong> transmits rendered page images (up to 2
+                      pages) to the external NVIDIA Nemotron OCR service for text recognition.
+                      {!po.ocr_configured &&
+                        " (NVIDIA OCR is currently unavailable on the server; manual fallback will remain active.)"}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pl-8">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleRunNvidiaOcr}
+                    disabled={runningOcr || saving}
+                  >
+                    <ScanText className={cn("h-3.5 w-3.5", runningOcr && "animate-pulse")} />
+                    {runningOcr ? "Running NVIDIA OCR..." : "Extract using OCR"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setManualFallbackChosen(true)}
+                    disabled={runningOcr || saving}
+                  >
+                    Enter details manually
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {po.extraction_method === "manual" &&
+              (manualFallbackChosen || !po.has_pdf) &&
+              rows.length === 0 && (
+                <div className="rounded-xl border border-amber-500/30 bg-[var(--warning-bg)] p-4 text-sm text-[var(--warning)] flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <Info className="h-5 w-5 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-semibold">Manual Entry Mode</div>
+                      <div>
+                        {po.notice ||
+                          "This PDF has no usable digital text layer (scanned or garbled encoding). Enter the PO details manually from the document preview."}
+                      </div>
+                    </div>
+                  </div>
+                  {po.has_pdf && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setManualFallbackChosen(false)}
+                    >
+                      Show OCR Option
+                    </Button>
+                  )}
+                </div>
+              )}
+
+            {po.extraction_method === "nvidia_ocr" && (
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-4 text-sm flex items-start gap-3">
+                <ScanText className="h-5 w-5 text-[var(--accent)] shrink-0 mt-0.5" />
                 <div>
-                  <div className="font-semibold">Manual Entry Mode</div>
-                  <div>
+                  <div className="font-semibold">Extracted via AI OCR — NVIDIA Nemotron</div>
+                  <div className="text-xs text-[var(--text-muted)] mt-0.5">
                     {po.notice ||
-                      "This PDF has no usable digital text layer (scanned or garbled encoding). Enter the PO details manually from the document preview."}
+                      "OCR output is subject to the exact same math reconciliation (₹1.00 tolerance) and duplicate PO checks. Verify every number against the PDF preview before submitting."}
                   </div>
                 </div>
               </div>

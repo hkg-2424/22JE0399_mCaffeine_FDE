@@ -186,7 +186,7 @@ def test_live_pdf_processing_mismatch_garbled_and_invalid_uploads():
         sub_ok = c1.post(f"/api/pos/{d_mis['id']}/submit", json={}, headers={"X-CSRFToken": _csrf(c1)})
         assert sub_ok.status_code == 200 and sub_ok.json()["status"] == "SUBMITTED"
 
-        # 3. sample_4_garbled.pdf -> OCR extraction (or manual fallback if OCR rate-limited)
+        # 3. sample_4_garbled.pdf -> manual entry on initial upload, optional consented NVIDIA OCR
         if (REF_DIR / "sample_4_garbled.pdf").exists():
             with open(REF_DIR / "sample_4_garbled.pdf", "rb") as f:
                 up_g = c2.post(
@@ -194,23 +194,33 @@ def test_live_pdf_processing_mismatch_garbled_and_invalid_uploads():
                     files={"file": ("sample_4_garbled.pdf", f, "application/pdf")},
                     headers={"X-CSRFToken": _csrf(c2)},
                 )
-            if up_g.status_code == 409:
-                # PO-2026-005 already extracted by OCR in an earlier run -> duplicate check passed
-                assert "already exists" in up_g.json()["error"].lower()
+            assert up_g.status_code == 201
+            dg = up_g.json()
+            assert dg["extraction_method"] == "manual"
+            assert dg["po_number"] is None
+            assert dg["line_items"] == []
+
+            # Trigger consented NVIDIA OCR endpoint; falls back cleanly to manual if unconfigured
+            ocr_try = c2.post(
+                f"/api/pos/{dg['id']}/ocr",
+                json={"consent": True},
+                headers={"X-CSRFToken": _csrf(c2)},
+            )
+            if ocr_try.status_code == 409:
+                assert "already exists" in ocr_try.json()["error"].lower()
             else:
-                assert up_g.status_code == 201
-                dg = up_g.json()
-                if dg["extraction_method"] == "ocr":
-                    assert dg["po_number"] == "PO-2026-005"
-                    assert dg["vendor_name"] == "Green Leaf Naturals"
-                    assert dg["po_date"] == "2026-11-22"
-                    assert dg["document_total_paise"] == 19140000
-                    assert len(dg["line_items"]) == 4
-                    assert dg["validation"]["is_valid"] is True
+                assert ocr_try.status_code == 200
+                dg_ocr = ocr_try.json()
+                if dg_ocr.get("extraction_method") == "nvidia_ocr":
+                    assert dg_ocr["po_number"] == "PO-2026-005"
+                    assert dg_ocr["vendor_name"] == "Green Leaf Naturals"
+                    assert dg_ocr["po_date"] == "2026-11-22"
+                    assert dg_ocr["document_total_paise"] == 19140000
+                    assert len(dg_ocr["line_items"]) == 4
                 else:
-                    assert dg["extraction_method"] == "manual"
-                    assert dg["po_number"] is None
-                    assert dg["line_items"] == []
+                    assert dg_ocr["extraction_method"] == "manual"
+                    assert dg_ocr.get("fallback_to_manual") is True
+                    assert dg_ocr["has_pdf"] is True
                     garb_num = f"PO-E2E-{tag}-GARB"
                     upd_g = c2.patch(
                         f"/api/pos/{dg['id']}",

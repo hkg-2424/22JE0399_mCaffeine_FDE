@@ -13,7 +13,7 @@
 
 - **Core A (Authentication, Authorization, Workflow & Audit History):** Complete. Session authentication with `bcrypt`, CSRF protection (`Flask-WTF`), server-side RBAC, `404` cross-creator IDOR isolation, self-approval block (including dual-role `lead1`), concurrency-safe state transitions (`DRAFT -> SUBMITTED -> APPROVED | REJECTED -> SUBMITTED`), and append-only audit history.
 - **Core B (Deployment, Hosted Database, Object Storage, Health & Secrets):** Complete and live on Render + Supabase (`render.yaml`, `/health`, private `purchase-orders` bucket with short-lived signed URLs, `.env.example` with variable names only, and structured `X-Request-ID` logging).
-- **Part 1 — PDF Reading:** **Level 1 and Level 2 complete, plus optional OCR.** Digital PDFs (`<= 5 MB`) extract PO number, date, vendor, printed total, and all line items (including wrapped descriptions) via coordinate-aware PyMuPDF parsing into an editable side-by-side review form. Unreadable/garbled PDFs attempt lightweight OCR (`services/ocr.py`) and fall back to a blank manual-entry form if OCR fails, while preserving the original PDF.
+- **Part 1 — PDF Reading (3-Stage Hybrid Pipeline):** **Level 1 and Level 2 complete, plus consented NVIDIA Nemotron OCR fallback.** Digital PDFs (`<= 5 MB`) extract PO number, date, vendor, printed total, and all line items (including wrapped descriptions) via Stage 1 coordinate-aware PyMuPDF parsing (`services/pdf_parser.py`). When PyMuPDF detects an unreadable/garbled text layer, the PO opens in manual-entry mode with the original PDF preserved and offers an explicit user-consented **Stage 2 — NVIDIA Nemotron OCR (`nvidia/nemotron-ocr-v2`)** action (`services/ocr_service.py`) or **Stage 3 — Manual Entry** fallback.
 
 ---
 
@@ -38,18 +38,20 @@ Seeded idempotently via `database/seed.py` (passwords configured via `DEMO_*_PAS
 flowchart LR
     B[React + Vite SPA] -->|HTTPS + Cookie + X-CSRFToken| F[Flask + Gunicorn on Render]
     F -->|Auth & RBAC| A[services/authorization.py]
-    F -->|Parse / OCR| P[services/pdf_parser.py + ocr.py]
+    F -->|Stage 1 PyMuPDF| P[services/pdf_parser.py]
+    F -->|Stage 2 Consented OCR| O[services/ocr_service.py -> NVIDIA Nemotron]
     F -->|Private Upload / Signed URL| S[Supabase Storage: purchase-orders]
     F -->|ACID Tx + Unique PO #| D[(Supabase PostgreSQL)]
 ```
 
-### Upload Request Journey (`POST /api/pos/upload`)
+### Upload Request Journey (`POST /api/pos/upload` & `POST /api/pos/<id>/ocr`)
 1. **Browser -> Flask Backend:** The React SPA submits a multipart PDF upload via `fetch` with the session cookie and `X-CSRFToken` header (`CSRFProtect`).
 2. **Authentication & Authorization (`app.py`, `services/authorization.py`):** `@app.before_request` loads `g.current_user` from `session['user_id']`; `require_creator_role` enforces `is_creator=True` (`401` if unauthenticated on `/api/*`, `403` for non-creators).
-3. **PDF Validation & Extraction (`services/pdf_parser.py`, `services/ocr.py`):** Verifies `<= 5 MB`, `%PDF-` magic bytes, unencrypted status, `<= 20` pages, and text-layer readability. Extracts header + line items (`extraction_method='text_layer'`), attempts OCR (`'ocr'`) if unreadable, or falls back to `'manual'`. Pre-checks normalized `po_number` for duplicates.
+3. **Stage 1 — PyMuPDF Validation & Extraction (`services/pdf_parser.py`):** Verifies `<= 5 MB`, `%PDF-` magic bytes, unencrypted status, `<= 20` pages, and text-layer readability. Extracts header + line items (`Text Layer — PyMuPDF`). Unreadable PDFs (`sample_4_garbled.pdf`) never auto-send document images externally; they save safely as `Manual Entry` drafts while pre-checks still enforce normalized `po_number` uniqueness.
 4. **Private Object Storage (`services/storage.py`):** Uploads raw PDF bytes to a randomized UUID path (`po-pdfs/YYYY/MM/<uuid>.pdf`) in the private `purchase-orders` Supabase Storage bucket.
-5. **Database Persistence (`routes/purchase_orders.py`, `models.py`):** Inserts `PurchaseOrder` (`DRAFT`) and `POLineItem` rows in one PostgreSQL transaction. The DB-level `UNIQUE` constraint on normalized `po_number` rejects concurrent duplicates (`IntegrityError`), triggers `storage.delete_pdf()` cleanup, and returns `409` without exposing owner details.
-6. **HTTP Response:** Returns serialized PO JSON (`201`) so the React SPA opens `/pos/<id>/review`. In production, Flask serves the compiled Vite bundle (`frontend/dist`) on the same origin (`services/spa.py`).
+5. **Stage 2 / Stage 3 on Review (`POReviewPage.tsx`, `POST /api/pos/<id>/ocr`):** For unreadable PDFs, the UI presents an explicit consent prompt (**Extract using OCR** vs **Enter details manually**). Only with `consent: true` does `services/ocr_service.py` render up to 2 pages at 200 DPI to NVIDIA Nemotron OCR (`nvidia/nemotron-ocr-v2`), map bounding boxes into PyMuPDF-compatible word coordinates, and reuse `_extract_header_fields` / `_extract_line_items` (`AI OCR — NVIDIA Nemotron`). Disabled, missing-key, timed-out, or rate-limited OCR calls preserve the PDF and fall back to Stage 3 `Manual Entry`.
+6. **Database Persistence (`routes/purchase_orders.py`, `models.py`):** Inserts/updates `PurchaseOrder` (`DRAFT`) and `POLineItem` rows in one PostgreSQL transaction. Both PyMuPDF and NVIDIA OCR outputs pass identical `services/validation.py` checks (`₹1.00` tolerance) and DB `UNIQUE` `po_number` enforcement (`409` on duplicates without exposing creator details).
+7. **HTTP Response:** Returns serialized PO JSON (`201` on upload, `200` on review/OCR) so the React SPA renders `/pos/<id>/review` from the Vite bundle (`frontend/dist`) served on the same origin (`services/spa.py`).
 
 ---
 
@@ -60,10 +62,11 @@ flowchart LR
 2. Suspicious non-ASCII / Latin-1 glyph ratio (`> 5%` rejects garbled encodings such as `sample_4_garbled.pdf`).
 3. Alphabetic word count, alphanumeric density (`>= 45%`), and PO domain keyword hits (`>= 2`).
 
-**Optional OCR (`services/ocr.py`):**
-- When `OCR_ENABLED=true`, unreadable pages (up to 2 pages) are rendered at 200 DPI with `pymupdf` and sent over HTTPS to OCR.space Engine 2 (`isTable=true`), keeping Render's 512 MB RAM container free of heavy local ML libraries.
-- `parse_ocr_tab_text()` maps boxed-grid headers and `Sr.` tables (`extraction_method='ocr'`).
-- **Validation & Failure Modes:** OCR output enters as `DRAFT` and runs through every `services/validation.py` check (`qty * unit_price = line_total`, `sum(lines) = document_total` within `₹1.00`, and DB duplicate check) to catch digit misreads (`0`/`O`, decimal shifts). If OCR is disabled, rate-limited, times out, or returns unparseable text, the system falls back to `extraction_method='manual'` with a blank form and preserved original PDF.
+**Stage 2 — NVIDIA Nemotron OCR (`services/ocr_service.py`):**
+- **Trigger & Consent:** Invoked strictly via `POST /api/pos/<id>/ocr` (`consent: true`) when Stage 1 (`assess_text_readability`) finds an unreadable text layer. Digital PDFs, financial mismatches, duplicate POs, and invalid/encrypted files never trigger NVIDIA OCR.
+- **API & Model:** Calls `https://ai.api.nvidia.com/v1/cv/nvidia/nemotron-ocr-v2` (`nvidia/nemotron-ocr-v2`, `merge_levels=["word"]`) using backend-only `NVIDIA_API_KEY` (`Authorization: Bearer ...`), gated by `NVIDIA_OCR_ENABLED` and bounded by `NVIDIA_OCR_TIMEOUT_SECONDS` (`25s` default) and `MAX_OCR_PAGES = 2` (200 DPI PNG renders) so Render's 512 MB container remains responsive.
+- **Privacy & External Transfer:** Uploaded PDFs are never sent externally until a creator explicitly chooses **Extract using OCR** after seeing the disclosure banner. `NVIDIA_API_KEY` is never exposed to browser JS, API payloads, logs, or `.env.example`.
+- **Shared Validation & Stage 3 Manual Fallback:** NVIDIA `text_detections` bounding boxes convert directly to PDF point coordinates and reuse `_extract_header_fields`, `_extract_line_items`, and `services/validation.py` (`₹1.00` tolerance + DB duplicate check). Disabled keys, timeouts, `429` free-tier rate limits, upstream `5xx` errors, or garbled OCR output preserve the original PDF and fall back to `Manual Entry`.
 
 ---
 
@@ -110,17 +113,17 @@ cd frontend && npm ci && npm run build && cd ..
 gunicorn --bind 0.0.0.0:5000 "app:create_app()"
 ```
 
-- **Local Automated Suite (`python -m pytest -v`):** **36 passed**, **0 failed**, **5 skipped** (live tests skip when `LIVE_BASE_URL` is unset).
-- **Live Render E2E Suite (`LIVE_BASE_URL=https://pep-procurement-hub.onrender.com python -m pytest tests/test_live_e2e.py -v`):** **5 passed**, **0 failed**, **0 skipped** (covering `/health`, all 4 logins, all 4 sample PDF workflows, RBAC/IDOR, concurrent approvals, signed PDF URLs, and Playwright desktop/mobile UI).
-- **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs `pytest` and `frontend` `tsc -b && npm run build` on every push to `main`.
+- **Local Automated Suite (`python -m pytest -v`):** **43 passed**, **0 failed**, **5 skipped** (live tests skip when `LIVE_BASE_URL` is unset). Covers all 3-stage hybrid pipeline rules using mocked NVIDIA Nemotron OCR payloads (`tests/test_ocr.py`: digital samples never invoke OCR, consent gating, `PO-2026-005` extraction, OCR digit-mismatch/duplicate rejection, and disabled/missing-key/timeout/429/5xx/unusable manual fallbacks).
+- **Live Render E2E Suite (`LIVE_BASE_URL=https://pep-procurement-hub.onrender.com python -m pytest tests/test_live_e2e.py -v`):** Re-verified after deployment (covering `/health`, all 4 logins, digital & mismatch workflows, duplicate PO block, Sample 4 manual/OCR consent flow, RBAC/IDOR, concurrent approvals, signed PDF URLs, and Playwright UI). *Note: Live Render execution of the live NVIDIA Nemotron API requires configuring `NVIDIA_API_KEY` + `NVIDIA_OCR_ENABLED=true` in Render environment variables.*
+- **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs `pytest` and `frontend` `npm run build` (`tsc -b && vite build`) on every push to `main`.
 
 ---
 
 ## 8. Known Limitations, Free-Tier Gotchas & Future Work
 
 - **Free-Tier Behavior:** Render free tier sleeps after inactivity (~30–60 s cold start) and caps RAM at 512 MB. Supabase free projects auto-pause after ~7 days of inactivity (restore from the Supabase dashboard if `/health` returns `503`).
-- **OCR Limits:** Free OCR.space processing caps at 2 rendered pages per upload, can hit public rate limits, and sends scanned pages over HTTPS to an external API.
-- **Next Steps:** Move OCR to a private self-hosted worker, add multi-currency FX conversion, and send email/Slack alerts on rejection or approval.
+- **NVIDIA OCR Limits & External Data:** Free-tier NVIDIA API keys enforce rate/credit quotas (`429`/`402`), processing is bounded to the first 2 PDF pages (`MAX_OCR_PAGES = 2`) to prevent worker timeouts, and consented OCR transmits rendered page images externally to `ai.api.nvidia.com`. When `NVIDIA_API_KEY` is unset or `NVIDIA_OCR_ENABLED=false`, OCR cleanly defaults to unavailable/manual fallback.
+- **Next Steps:** Configure production `NVIDIA_API_KEY` on Render for live scanned-PO testing, add multi-page OCR batching or self-hosted OCR workers for sensitive documents, and add email/Slack notifications.
 
 ---
 

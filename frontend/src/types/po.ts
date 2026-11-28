@@ -80,6 +80,8 @@ export interface PurchaseOrder {
   original_filename: string | null;
   has_pdf: boolean;
   extraction_method: string;
+  extraction_method_label?: string;
+  ocr_configured?: boolean;
   created_at: string | null;
   updated_at: string | null;
   updated_at_ist?: string;

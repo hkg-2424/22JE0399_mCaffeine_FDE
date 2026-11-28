@@ -1,0 +1,68 @@
+"""Authentication, session, and CSRF protection tests."""
+
+from __future__ import annotations
+
+from config import TestingConfig
+from tests.conftest import api_post, auth_client, login_api
+
+
+def test_invalid_credentials_rejected(client):
+    resp = login_api(client, "creator1", "wrong-password")
+    assert resp.status_code == 401
+    assert "error" in resp.get_json()
+
+    resp2 = login_api(client, "nonexistent", "anything")
+    assert resp2.status_code == 401
+
+
+def test_login_with_username_and_email(client):
+    resp = login_api(client, "creator1@pepbrands.internal", TestingConfig.DEMO_CREATOR1_PASSWORD)
+    assert resp.status_code == 200
+    assert resp.get_json()["user"]["username"] == "creator1"
+
+    me = client.get("/api/me")
+    assert me.status_code == 200
+    assert me.get_json()["user"]["roles"] == ["Creator"]
+
+
+def test_anonymous_protected_api_returns_401(client):
+    assert client.get("/api/pos").status_code == 401
+    assert client.get("/api/pos/1").status_code == 401
+    assert client.get("/api/pos/1/pdf").status_code == 401
+    assert client.get("/api/me").status_code == 401
+
+
+def test_csrf_protection_blocks_missing_token(app):
+    c = auth_client(app, "creator1")
+    # Missing X-CSRFToken header on state-changing API request must fail with 400
+    resp = c.post(
+        "/api/pos",
+        json={
+            "po_number": "PO-CSRF-1",
+            "po_date": "15-11-2026",
+            "vendor_name": "Test Vendor",
+            "document_total": "1000",
+        },
+    )
+    assert resp.status_code == 400
+
+    # Valid CSRF token succeeds
+    ok = api_post(
+        c,
+        "/api/pos",
+        {
+            "po_number": "PO-CSRF-1",
+            "po_date": "15-11-2026",
+            "vendor_name": "Test Vendor",
+            "document_total": "1000",
+        },
+    )
+    assert ok.status_code == 201
+
+
+def test_logout_invalidates_session(app):
+    c = auth_client(app, "creator1")
+    assert c.get("/api/me").status_code == 200
+    out = api_post(c, "/api/logout")
+    assert out.status_code == 200
+    assert c.get("/api/me").status_code == 401

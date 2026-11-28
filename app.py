@@ -198,6 +198,8 @@ def create_app(config_object: type[Config] | Config = Config, auto_init_db: bool
     return app
 
 
+# Expose module-level WSGI callable so both `gunicorn app:app` and `gunicorn "app:create_app()"` work.
+app = None if "pytest" in sys.modules else create_app()
+
 if __name__ == "__main__":
-    application = create_app()
-    application.run(host="127.0.0.1", port=5000, debug=False)
+    app.run(host="127.0.0.1", port=5000, debug=False)

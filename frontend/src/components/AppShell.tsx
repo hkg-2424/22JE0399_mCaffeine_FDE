@@ -362,9 +362,7 @@ export function AppShell({
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>Upload Purchase Order PDF</DialogTitle>
-            <DialogDescription>
-              Select or drop a PO PDF (max 5 MB). Digital text layers are extracted automatically into an editable draft.
-            </DialogDescription>
+            <DialogDescription>Upload a PO PDF (max 5 MB).</DialogDescription>
           </DialogHeader>
           <PdfUploadDropzone
             onUploaded={(po) => {

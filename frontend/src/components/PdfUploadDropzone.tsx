@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { FileUp, Loader2, Sparkles, UploadCloud } from "lucide-react";
+import { FileUp, Loader2, UploadCloud } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { api, ApiError } from "@/lib/api";
@@ -94,18 +94,10 @@ export function PdfUploadDropzone({
             )}
           </div>
           <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-base font-semibold">
-                {uploading ? "Reading PDF & storing securely..." : "Drop a Purchase Order PDF here"}
-              </h3>
-              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--primary)] dark:text-[var(--accent)]">
-                <Sparkles className="h-3 w-3" />
-                L1 + L2 Parser
-              </span>
-            </div>
-            <p className="mt-1 text-sm text-[var(--text-muted)]">
-              Max 5 MB PDF. Digital text layers populate header &amp; line items automatically; garbled or scanned PDFs open a blank manual review form while keeping the original document in private storage.
-            </p>
+            <h3 className="text-base font-semibold">
+              {uploading ? "Uploading PDF..." : "Drop a Purchase Order PDF here"}
+            </h3>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">PDF up to 5 MB</p>
           </div>
         </div>
 

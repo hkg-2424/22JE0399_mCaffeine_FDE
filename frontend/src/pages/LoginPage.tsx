@@ -45,9 +45,9 @@ export function LoginPage() {
       toast.success(`Welcome back, ${loggedIn.username}.`);
       const target =
         from === "/dashboard" &&
-        loggedIn.is_admin &&
-        !loggedIn.is_creator &&
-        !loggedIn.is_approver
+          loggedIn.is_admin &&
+          !loggedIn.is_creator &&
+          !loggedIn.is_approver
           ? "/admin"
           : from;
       navigate(target, { replace: true });

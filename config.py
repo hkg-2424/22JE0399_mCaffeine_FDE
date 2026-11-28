@@ -80,7 +80,7 @@ class Config:
         os.environ.get("NVIDIA_OCR_TIMEOUT_SECONDS", "25")
     )
     NVIDIA_VLM_MODEL = os.environ.get(
-        "NVIDIA_VLM_MODEL", "nvidia/nemotron-nano-12b-v2-vl"
+        "NVIDIA_VLM_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b"
     ).strip()
 
     # Demo credential defaults (used only by seed script when env vars are set or in dev)

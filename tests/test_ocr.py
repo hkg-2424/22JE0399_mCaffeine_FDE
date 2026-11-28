@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import httpx
+import pymupdf
 import pytest
 from sqlalchemy import func, select
 
@@ -279,11 +280,13 @@ def test_sample_4_consented_nvidia_vlm_master_prompt_and_post_ocr_edit(app, monk
     assert captured[0]["url"] == ocr_service.NVIDIA_VLM_ENDPOINT
     assert captured[0]["headers"]["Authorization"] == "Bearer nvapi-secret-test-key"
     assert captured[0]["json"]["model"] == ocr_service.DEFAULT_NVIDIA_VLM_MODEL
-    assert captured[0]["json"]["response_format"] == {"type": "json_object"}
+    assert "response_format" not in captured[0]["json"]
     system_prompt = captured[0]["json"]["messages"][0]["content"]
     assert "item_name" in system_prompt and "count" in system_prompt
     user_parts = captured[0]["json"]["messages"][1]["content"]
-    assert any(p.get("type") == "image_url" and p["image_url"]["url"].startswith("data:image/png;base64,") for p in user_parts)
+    img_urls = [p["image_url"]["url"] for p in user_parts if p.get("type") == "image_url"]
+    assert img_urls and img_urls[0].startswith("data:image/jpeg;base64,")
+    assert len(img_urls[0].split(",", 1)[1]) <= ocr_service.MAX_BASE64_BYTES_PER_PAGE
 
     assert data["ocr_succeeded"] is True
     assert data["extraction_method"] == "nvidia_ocr"
@@ -380,9 +383,10 @@ def test_sample_4_cv_ocr_fallback_and_manual_to_ocr_reedit(app, monkeypatch):
     ocr_resp = api_post(c2, f"/api/pos/{po_id}/ocr", {"consent": True})
     assert ocr_resp.status_code == 200
     data = ocr_resp.get_json()
-    assert len(captured) == 2
+    assert len(captured) == 3
     assert captured[0]["url"] == ocr_service.NVIDIA_VLM_ENDPOINT
-    assert captured[1]["url"] == ocr_service.NVIDIA_OCR_ENDPOINT
+    assert captured[1]["url"] == ocr_service.NVIDIA_VLM_ENDPOINT
+    assert captured[2]["url"] == ocr_service.NVIDIA_OCR_ENDPOINT
     assert data["extraction_method"] == "nvidia_ocr"
     assert data["po_number"] == "PO-2026-005"
     assert len(data["line_items"]) == 4
@@ -509,3 +513,130 @@ def test_nvidia_ocr_auth_and_invalid_pdf_guards(app, monkeypatch):
     assert parse_po_pdf((REF_DIR / "sample_4_garbled.pdf").read_bytes()).extraction_method == "manual"
     with app.app_context():
         assert db.session.execute(select(func.count(PurchaseOrder.id))).scalar_one() == 1
+
+
+def _make_hard_unstructured_po_pdf() -> bytes:
+    """Create a multi-column non-standard PO layout (like external GitHub PO samples) where PyMuPDF misses items/totals."""
+    doc = pymupdf.open()
+    pg = doc.new_page()
+    lines = [
+        "PURCHASE BY / ULTIMATE CONSIGNEE",
+        "VENDOR: Company A Inc.",
+        "IDx   Item No.   Variant Code Description   Qty   Unit Cost   Amount",
+        "1   RB5345   Red Blue 12-18 mths   15   4.70   70.50",
+        "2   RB448    Red Blue 18-24 mths   25   4.70   117.50",
+        "Total Units 40   Carriage 0.00   Tax 0.00   188.00",
+    ]
+    y = 70
+    for line in lines:
+        pg.insert_text((50, y), line, fontsize=11)
+        y += 22
+    raw = doc.tobytes()
+    doc.close()
+    return raw
+
+
+def _make_scanned_image_only_po_pdf() -> bytes:
+    """Create a genuine rasterized image-only PDF (zero PyMuPDF text layer) for hard OCR testing."""
+    src = pymupdf.open()
+    pg = src.new_page()
+    pg.insert_text((50, 70), "PEP BRANDS PURCHASE ORDER  PO-SCAN-901", fontsize=14)
+    pg.insert_text((50, 100), "Vendor: Himalayan Oils Ltd   Date: 25-11-2026", fontsize=11)
+    pg.insert_text((50, 140), "Item: Organic Rosemary Oil 1L   Count: 10   Rate: 1200   Total: 12000.00", fontsize=11)
+    pix = pg.get_pixmap(dpi=140)
+    jpeg_bytes = pix.tobytes("jpeg", jpg_quality=80)
+    src.close()
+
+    scanned = pymupdf.open()
+    spg = scanned.new_page(width=595, height=842)
+    spg.insert_image(spg.rect, stream=jpeg_bytes)
+    raw = scanned.tobytes()
+    scanned.close()
+    return raw
+
+
+def test_hard_layout_and_scanned_image_pos_recover_via_nvidia_ocr(app, monkeypatch):
+    app.config["NVIDIA_OCR_ENABLED"] = True
+    app.config["NVIDIA_API_KEY"] = "nvapi-secret-test-key"
+
+    # Case 1: Hard complex layout digital PO where PyMuPDF misses PO # / total / table rows
+    hard_pdf = _make_hard_unstructured_po_pdf()
+    p1 = parse_po_pdf(hard_pdf)
+    assert p1.is_readable is True
+    assert p1.po_number is None or p1.document_total_paise is None or len(p1.line_items) == 0
+
+    hard_vlm_json = {
+        "model": ocr_service.DEFAULT_NVIDIA_VLM_MODEL,
+        "choices": [
+            {
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "po_number": "PO-EXT-201",
+                            "po_date": "25-11-2026",
+                            "vendor_name": "Company A Inc.",
+                            "document_total": 188.00,
+                            "line_items": [
+                                {"sku": "RB5345", "item_name": "Red Blue 12-18 mths", "count": 15, "unit_price": 4.70, "line_total": 70.50},
+                                {"sku": "RB448", "item_name": "Red Blue 18-24 mths", "count": 25, "unit_price": 4.70, "line_total": 117.50},
+                            ],
+                        }
+                    )
+                }
+            }
+        ],
+    }
+    captured: list = []
+    _patch_fake_nvidia_client(monkeypatch, status_code=200, payload=hard_vlm_json, capture=captured)
+
+    c1 = auth_client(app, "creator1")
+    up1 = api_upload(c1, "/api/pos/upload", hard_pdf, "github_po_sample.pdf")
+    assert up1.status_code == 201
+    assert len(captured) == 0  # Upload never calls NVIDIA externally without consent
+
+    po_hard_id = up1.get_json()["id"]
+    ocr1 = api_post(c1, f"/api/pos/{po_hard_id}/ocr", {"consent": True})
+    assert ocr1.status_code == 200
+    d1 = ocr1.get_json()
+    assert d1["extraction_method"] == "nvidia_ocr"
+    assert d1["po_number"] == "PO-EXT-201"
+    assert d1["document_total_paise"] == 18800
+    assert d1["validation"]["is_valid"] is True
+    assert d1["extracted_json"]["line_items"][1]["count"] == 25.0
+
+    # Case 2: Pure rasterized scanned-image PO (0 characters in text layer)
+    scan_pdf = _make_scanned_image_only_po_pdf()
+    p2 = parse_po_pdf(scan_pdf)
+    assert p2.is_readable is False
+    assert p2.extraction_method == "manual"
+
+    scan_vlm_json = {
+        "model": ocr_service.DEFAULT_NVIDIA_VLM_MODEL,
+        "choices": [
+            {
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "po_number": "PO-SCAN-901",
+                            "po_date": "25-11-2026",
+                            "vendor_name": "Himalayan Oils Ltd",
+                            "document_total": 12000.00,
+                            "line_items": [
+                                {"sku": None, "item_name": "Organic Rosemary Oil 1L", "count": 10, "unit_price": 1200.00, "line_total": 12000.00},
+                            ],
+                        }
+                    )
+                }
+            }
+        ],
+    }
+    _patch_fake_nvidia_client(monkeypatch, status_code=200, payload=scan_vlm_json, capture=captured)
+    up2 = api_upload(c1, "/api/pos/upload", scan_pdf, "scanned_po.pdf")
+    assert up2.status_code == 201
+    po_scan_id = up2.get_json()["id"]
+    ocr2 = api_post(c1, f"/api/pos/{po_scan_id}/ocr", {"consent": True})
+    assert ocr2.status_code == 200
+    d2 = ocr2.get_json()
+    assert d2["po_number"] == "PO-SCAN-901"
+    assert d2["validation"]["is_valid"] is True
+    assert d2["permissions"]["can_edit"] is True

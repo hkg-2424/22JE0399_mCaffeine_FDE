@@ -533,9 +533,9 @@ def extract_po_with_nvidia_ocr(
     api_key: str,
     enabled: bool,
     timeout_seconds: float = 25.0,
-    vlm_model: str = "nvidia/nemotron-nano-12b-v2-vl",
+    vlm_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b",
 ) -> PDFExtractionResult:
-    """Stage 2: Consented NVIDIA OCR fallback when Stage 1 PyMuPDF text is unusable."""
+    """Stage 2: Consented NVIDIA OCR fallback when PyMuPDF text is unusable or structurally incomplete."""
     from services.ocr_service import run_nvidia_ocr_on_document
 
     doc = validate_and_open_pdf(pdf_bytes, max_bytes=max_bytes)
@@ -546,17 +546,24 @@ def extract_po_with_nvidia_ocr(
         if is_readable:
             page_words = [page.get_text("words") for page in doc]
             header, all_items, warnings = _extract_structured_po_from_page_words(page_words)
-            return PDFExtractionResult(
-                is_readable=True,
-                extraction_method="text_layer",
-                notice=None,
-                po_number=header["po_number"],
-                po_date=header["po_date"],
-                vendor_name=header["vendor_name"],
-                document_total_paise=header["document_total_paise"],
-                line_items=all_items,
-                warnings=warnings,
+            # Only refuse OCR when PyMuPDF already extracted complete structured header + items
+            has_complete_extraction = bool(
+                header["po_number"]
+                and header["document_total_paise"] is not None
+                and len(all_items) > 0
             )
+            if has_complete_extraction:
+                return PDFExtractionResult(
+                    is_readable=True,
+                    extraction_method="text_layer",
+                    notice=None,
+                    po_number=header["po_number"],
+                    po_date=header["po_date"],
+                    vendor_name=header["vendor_name"],
+                    document_total_paise=header["document_total_paise"],
+                    line_items=all_items,
+                    warnings=warnings,
+                )
 
         ocr_outcome = run_nvidia_ocr_on_document(
             doc,

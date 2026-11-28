@@ -403,21 +403,30 @@ export function POReviewPage() {
               </div>
             )}
 
-            {po.extraction_method === "manual" && po.has_pdf && !manualFallbackChosen && (
-              <div
-                className="rounded-xl border border-amber-500/35 bg-[var(--warning-bg)] p-4 text-sm text-[var(--warning)] space-y-3"
-                data-testid="nvidia-ocr-consent-prompt"
-              >
-                <div className="flex items-start gap-3">
-                  <ScanText className="h-5 w-5 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <div className="font-semibold">
-                      Unreadable PDF Text Layer — Choose Extraction Method
-                    </div>
-                    <p className="text-xs leading-relaxed">
-                      This document contains an unreadable text layer. You can use NVIDIA-powered
-                      OCR to extract its contents or enter the details manually.
-                    </p>
+            {(po.extraction_method === "manual" ||
+              (po.extraction_method === "text_layer" &&
+                (!po.po_number ||
+                  po.document_total_paise === null ||
+                  po.line_items.length === 0))) &&
+              po.has_pdf &&
+              !manualFallbackChosen && (
+                <div
+                  className="rounded-xl border border-amber-500/35 bg-[var(--warning-bg)] p-4 text-sm text-[var(--warning)] space-y-3"
+                  data-testid="nvidia-ocr-consent-prompt"
+                >
+                  <div className="flex items-start gap-3">
+                    <ScanText className="h-5 w-5 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <div className="font-semibold">
+                        {po.extraction_method === "manual"
+                          ? "Unreadable PDF Text Layer — Choose Extraction Method"
+                          : "Incomplete PyMuPDF Extraction — Optional AI OCR Available"}
+                      </div>
+                      <p className="text-xs leading-relaxed">
+                        {po.extraction_method === "manual"
+                          ? "This document contains an unreadable text layer. You can use NVIDIA-powered OCR to extract its contents or enter the details manually."
+                          : "PyMuPDF could not extract all structured header fields or line items from this PDF layout. You can run NVIDIA-powered OCR to extract item names and counts or enter the details manually."}
+                      </p>
                     <p className="text-[11px] opacity-90">
                       Consent notice: Choosing{" "}
                       <strong>Extract using OCR</strong> transmits rendered page images (up to 2

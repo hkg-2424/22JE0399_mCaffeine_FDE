@@ -383,10 +383,9 @@ def test_sample_4_cv_ocr_fallback_and_manual_to_ocr_reedit(app, monkeypatch):
     ocr_resp = api_post(c2, f"/api/pos/{po_id}/ocr", {"consent": True})
     assert ocr_resp.status_code == 200
     data = ocr_resp.get_json()
-    assert len(captured) == 3
+    assert len(captured) == 2
     assert captured[0]["url"] == ocr_service.NVIDIA_VLM_ENDPOINT
-    assert captured[1]["url"] == ocr_service.NVIDIA_VLM_ENDPOINT
-    assert captured[2]["url"] == ocr_service.NVIDIA_OCR_ENDPOINT
+    assert captured[1]["url"] == ocr_service.NVIDIA_OCR_ENDPOINT
     assert data["extraction_method"] == "nvidia_ocr"
     assert data["po_number"] == "PO-2026-005"
     assert len(data["line_items"]) == 4

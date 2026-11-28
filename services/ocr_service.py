@@ -22,6 +22,7 @@ import base64
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
@@ -40,13 +41,13 @@ logger = logging.getLogger(__name__)
 
 NVIDIA_VLM_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
 DEFAULT_NVIDIA_VLM_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-SECONDARY_NVIDIA_VLM_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
 NVIDIA_OCR_ENDPOINT = "https://ai.api.nvidia.com/v1/cv/nvidia/nemotron-ocr-v2"
 NVIDIA_OCR_FALLBACK_ENDPOINT = "https://ai.api.nvidia.com/v1/cv/nvidia/nemotron-ocr-v1"
 NVIDIA_OCR_MODEL = "nvidia/nemotron-ocr-v2"
 MAX_OCR_PAGES = 2
 MAX_BASE64_BYTES_PER_PAGE = 170_000
-DEFAULT_OCR_TIMEOUT_SECONDS = 25.0
+MAX_WALL_CLOCK_OCR_SECONDS = 22.0
+DEFAULT_OCR_TIMEOUT_SECONDS = 22.0
 
 MASTER_PO_OCR_PROMPT = """You are a deterministic Purchase Order OCR-to-JSON extraction engine for PEP Brands.
 Carefully inspect all provided purchase order page image(s) and extract every visible field into ONE strict valid JSON object.
@@ -317,17 +318,26 @@ def _extract_detections_from_response(payload: dict[str, Any]) -> list[dict[str,
 
 
 def _render_page_jpeg_under_limit(page: pymupdf.Page) -> tuple[str, int, int]:
-    """Render a PDF page to compressed JPEG staying under NVIDIA NVCF inline size limits."""
-    # Step down resolution and JPEG quality cleanly until base64 fits within 170 KB
-    profiles = ((144, 82), (120, 74), (96, 68), (72, 60))
+    """Render a PDF page to compressed JPEG staying under NVIDIA NVCF inline size & 512MB RAM limits."""
+    max_dim = max(float(page.rect.width or 595.0), float(page.rect.height or 842.0))
+    # Cap starting DPI for huge vector/scan canvases so pixmaps stay small in Render 512MB RAM
+    base_dpi = 144 if max_dim <= 900 else max(int(144 * 900.0 / max_dim), 60)
+    profiles = (
+        (base_dpi, 82),
+        (min(base_dpi, 120), 74),
+        (min(base_dpi, 96), 68),
+        (72, 60),
+    )
     last_b64 = ""
     last_w = 1
     last_h = 1
     for dpi, quality in profiles:
         pix = page.get_pixmap(dpi=dpi, alpha=False)
         jpeg_bytes = pix.tobytes("jpeg", jpg_quality=quality)
+        w, h = int(pix.width or 1), int(pix.height or 1)
+        del pix
         b64 = base64.b64encode(jpeg_bytes).decode("ascii")
-        last_b64, last_w, last_h = b64, int(pix.width or 1), int(pix.height or 1)
+        last_b64, last_w, last_h = b64, w, h
         if len(b64) <= MAX_BASE64_BYTES_PER_PAGE:
             break
     return last_b64, last_w, last_h
@@ -389,13 +399,18 @@ def _run_cv_ocr(
     *,
     clean_key: str,
     endpoint: str,
+    deadline: float,
 ) -> OCRExtractionOutcome:
     all_page_words: list[list[tuple]] = []
     all_text_parts: list[str] = []
 
     for page_info in rendered_pages:
+        remaining = deadline - time.monotonic()
+        if remaining <= 2.0:
+            raise httpx.ReadTimeout("OCR wall-clock budget exceeded")
         resp = client.post(
             endpoint,
+            timeout=remaining,
             headers={
                 "Authorization": f"Bearer {clean_key}",
                 "Accept": "application/json",
@@ -488,12 +503,11 @@ def run_nvidia_ocr_on_document(
         )
 
     primary_model = (vlm_model or DEFAULT_NVIDIA_VLM_MODEL).strip()
-    candidate_models = [primary_model]
-    if SECONDARY_NVIDIA_VLM_MODEL not in candidate_models:
-        candidate_models.append(SECONDARY_NVIDIA_VLM_MODEL)
+    wall_budget = min(max(float(timeout_seconds), 4.0), MAX_WALL_CLOCK_OCR_SECONDS)
+    deadline = time.monotonic() + wall_budget
 
     try:
-        with httpx.Client(timeout=max(float(timeout_seconds), 1.0)) as client:
+        with httpx.Client(timeout=wall_budget) as client:
             user_content: list[dict[str, Any]] = [
                 {
                     "type": "text",
@@ -513,99 +527,100 @@ def run_nvidia_ocr_on_document(
                     }
                 )
 
-            last_vlm_status = 500
-            for model_id in candidate_models:
-                vlm_resp = client.post(
-                    vlm_endpoint,
-                    headers={
-                        "Authorization": f"Bearer {clean_key}",
-                        "Accept": "application/json",
-                        "Content-Type": "application/json",
-                    },
-                    # Omit strict response_format=json_object because NVIDIA NIM VLMs may reject it (400/422);
-                    # MASTER_PO_OCR_PROMPT enforces raw JSON cleanly and _strip_json_fences unwraps safely.
-                    json={
-                        "model": model_id,
-                        "messages": [
-                            {"role": "system", "content": MASTER_PO_OCR_PROMPT},
-                            {"role": "user", "content": user_content},
-                        ],
-                        "temperature": 0.0,
-                        "top_p": 0.7,
-                        "max_tokens": 2048,
-                        "stream": False,
-                    },
-                )
-                last_vlm_status = vlm_resp.status_code
+            vlm_resp = client.post(
+                vlm_endpoint,
+                timeout=max(deadline - time.monotonic(), 2.0),
+                headers={
+                    "Authorization": f"Bearer {clean_key}",
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": primary_model,
+                    "messages": [
+                        {"role": "system", "content": MASTER_PO_OCR_PROMPT},
+                        {"role": "user", "content": user_content},
+                    ],
+                    "temperature": 0.0,
+                    "top_p": 0.7,
+                    "max_tokens": 1500,
+                    "stream": False,
+                },
+            )
 
-                if vlm_resp.status_code in (401, 402, 403, 429):
-                    return _http_error_outcome(vlm_resp.status_code, stage="vlm")
+            if vlm_resp.status_code in (401, 402, 403, 429):
+                return _http_error_outcome(vlm_resp.status_code, stage="vlm")
 
-                if vlm_resp.status_code == 200:
-                    try:
-                        vlm_payload = vlm_resp.json()
-                    except ValueError:
-                        vlm_payload = None
+            if vlm_resp.status_code == 200:
+                try:
+                    vlm_payload = vlm_resp.json()
+                except ValueError:
+                    vlm_payload = None
 
-                    if isinstance(vlm_payload, dict):
-                        if "data" in vlm_payload and "text_detections" in str(vlm_payload.get("data")):
-                            detections = _extract_detections_from_response(vlm_payload)
-                            if detections:
-                                page_words, tokens = _detections_to_word_tuples(
-                                    detections,
-                                    page_width=rendered_pages[0]["page_width"],
-                                    page_height=rendered_pages[0]["page_height"],
-                                    img_width=rendered_pages[0]["img_width"],
-                                    img_height=rendered_pages[0]["img_height"],
-                                )
-                                if page_words and tokens:
-                                    return OCRExtractionOutcome(
-                                        succeeded=True,
-                                        full_text=" ".join(tokens),
-                                        page_words=[page_words],
-                                        engine_used=NVIDIA_OCR_MODEL,
-                                    )
-
-                        choices = vlm_payload.get("choices") or []
-                        if choices and isinstance(choices[0], dict):
-                            content = str(
-                                ((choices[0].get("message") or {}).get("content")) or ""
-                            ).strip()
-                            parsed_structured = _parse_prompted_ocr_json(content)
-                            if parsed_structured is not None:
+                if isinstance(vlm_payload, dict):
+                    if "data" in vlm_payload and "text_detections" in str(vlm_payload.get("data")):
+                        detections = _extract_detections_from_response(vlm_payload)
+                        if detections:
+                            page_words, tokens = _detections_to_word_tuples(
+                                detections,
+                                page_width=rendered_pages[0]["page_width"],
+                                page_height=rendered_pages[0]["page_height"],
+                                img_width=rendered_pages[0]["img_width"],
+                                img_height=rendered_pages[0]["img_height"],
+                            )
+                            if page_words and tokens:
                                 return OCRExtractionOutcome(
                                     succeeded=True,
-                                    structured_data=parsed_structured,
-                                    ocr_json=parsed_structured["ocr_json"],
-                                    engine_used=model_id,
+                                    full_text=" ".join(tokens),
+                                    page_words=[page_words],
+                                    engine_used=NVIDIA_OCR_MODEL,
                                 )
 
-                logger.warning(
-                    "NVIDIA VLM attempt failed model=%s status=%s; trying next fallback",
-                    model_id,
-                    vlm_resp.status_code,
-                )
-                if vlm_resp.status_code not in (200, 400, 404, 422):
-                    break
+                    choices = vlm_payload.get("choices") or []
+                    if choices and isinstance(choices[0], dict):
+                        content = str(
+                            ((choices[0].get("message") or {}).get("content")) or ""
+                        ).strip()
+                        parsed_structured = _parse_prompted_ocr_json(content)
+                        if parsed_structured is not None:
+                            return OCRExtractionOutcome(
+                                succeeded=True,
+                                structured_data=parsed_structured,
+                                ocr_json=parsed_structured["ocr_json"],
+                                engine_used=primary_model,
+                            )
 
-            # Stage 2B: Fallback to NVIDIA Nemotron OCR CV endpoints when VLM fails cleanly
-            if last_vlm_status in (200, 400, 404, 422):
+            logger.warning(
+                "NVIDIA VLM attempt failed model=%s status=%s; trying CV fallback",
+                primary_model,
+                vlm_resp.status_code,
+            )
+
+            # Stage 2B: Fast fallback to NVIDIA Nemotron OCR CV endpoints when VLM fails cleanly
+            if vlm_resp.status_code in (200, 400, 404, 422) and (deadline - time.monotonic()) > 2.5:
                 cv_res = _run_cv_ocr(
                     client,
                     rendered_pages,
                     clean_key=clean_key,
                     endpoint=cv_endpoint,
+                    deadline=deadline,
                 )
-                if not cv_res.succeeded and cv_res.error_code == "http_404" and cv_endpoint == NVIDIA_OCR_ENDPOINT:
+                if (
+                    not cv_res.succeeded
+                    and cv_res.error_code == "http_404"
+                    and cv_endpoint == NVIDIA_OCR_ENDPOINT
+                    and (deadline - time.monotonic()) > 2.5
+                ):
                     return _run_cv_ocr(
                         client,
                         rendered_pages,
                         clean_key=clean_key,
                         endpoint=NVIDIA_OCR_FALLBACK_ENDPOINT,
+                        deadline=deadline,
                     )
                 return cv_res
 
-            return _http_error_outcome(last_vlm_status, stage="vlm")
+            return _http_error_outcome(vlm_resp.status_code, stage="vlm")
 
     except httpx.TimeoutException:
         return OCRExtractionOutcome(

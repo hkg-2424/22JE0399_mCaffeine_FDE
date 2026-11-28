@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  Code2,
+  Download,
   ExternalLink,
   FileText,
   Info,
@@ -52,6 +54,7 @@ export function POReviewPage() {
   const [reextracting, setReextracting] = useState(false);
   const [runningOcr, setRunningOcr] = useState(false);
   const [manualFallbackChosen, setManualFallbackChosen] = useState(false);
+  const [showJsonPreview, setShowJsonPreview] = useState(false);
 
   const [poNumber, setPoNumber] = useState("");
   const [poDate, setPoDate] = useState("");
@@ -280,6 +283,45 @@ export function POReviewPage() {
     }
   };
 
+  const liveCompatibleJson = useMemo(
+    () => ({
+      po_number: poNumber.trim() || null,
+      po_date: poDate.trim() || null,
+      vendor_name: vendorName.trim() || null,
+      document_total: (() => {
+        const v = parseNumericInput(documentTotal);
+        return Number.isFinite(v) ? Number(v.toFixed(2)) : null;
+      })(),
+      line_items: rows
+        .filter((r) => r.sku || r.description || r.quantity || r.unit_price || r.line_total)
+        .map((r) => {
+          const q = parseNumericInput(r.quantity);
+          const u = parseNumericInput(r.unit_price);
+          const lt = parseNumericInput(r.line_total);
+          return {
+            sku: r.sku.trim() || null,
+            item_name: r.description.trim(),
+            count: Number.isFinite(q) ? q : null,
+            unit_price: Number.isFinite(u) ? Number(u.toFixed(2)) : null,
+            line_total: Number.isFinite(lt) ? Number(lt.toFixed(2)) : null,
+          };
+        }),
+    }),
+    [documentTotal, poDate, poNumber, rows, vendorName]
+  );
+
+  const handleDownloadJson = () => {
+    const blob = new Blob([JSON.stringify(liveCompatibleJson, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(poNumber || `po-${poId}`).replace(/[^A-Za-z0-9_-]/g, "_")}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const lastRejection = po?.action_history
     .slice()
     .reverse()
@@ -409,42 +451,108 @@ export function POReviewPage() {
             )}
 
             {po.extraction_method === "manual" &&
-              (manualFallbackChosen || !po.has_pdf) &&
-              rows.length === 0 && (
+              (manualFallbackChosen || !po.has_pdf) && (
                 <div className="rounded-xl border border-amber-500/30 bg-[var(--warning-bg)] p-4 text-sm text-[var(--warning)] flex flex-wrap items-start justify-between gap-3">
                   <div className="flex items-start gap-3">
                     <Info className="h-5 w-5 shrink-0 mt-0.5" />
                     <div>
-                      <div className="font-semibold">Manual Entry Mode</div>
-                      <div>
-                        {po.notice ||
-                          "This PDF has no usable digital text layer (scanned or garbled encoding). Enter the PO details manually from the document preview."}
+                      <div className="font-semibold">Manual Entry Mode (Editable Draft)</div>
+                      <div className="text-xs mt-0.5">
+                        {rows.length === 0
+                          ? po.notice ||
+                            "This PDF has no usable digital text layer. Enter item names, counts, and prices manually below."
+                          : "All manually entered header fields, item names, and item counts remain editable below until submission."}
                       </div>
                     </div>
                   </div>
-                  {po.has_pdf && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {po.has_pdf && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setManualFallbackChosen(false)}
+                      >
+                        <ScanText className="h-3.5 w-3.5" />
+                        Scan with NVIDIA OCR
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => setManualFallbackChosen(false)}
+                      onClick={() => setShowJsonPreview((v) => !v)}
                     >
-                      Show OCR Option
+                      <Code2 className="h-3.5 w-3.5" />
+                      {showJsonPreview ? "Hide JSON" : "View JSON"}
                     </Button>
-                  )}
+                  </div>
                 </div>
               )}
 
             {po.extraction_method === "nvidia_ocr" && (
-              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-4 text-sm flex items-start gap-3">
-                <ScanText className="h-5 w-5 text-[var(--accent)] shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-semibold">Extracted via AI OCR — NVIDIA Nemotron</div>
-                  <div className="text-xs text-[var(--text-muted)] mt-0.5">
-                    {po.notice ||
-                      "OCR output is subject to the exact same math reconciliation (₹1.00 tolerance) and duplicate PO checks. Verify every number against the PDF preview before submitting."}
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-4 text-sm space-y-2.5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <ScanText className="h-5 w-5 text-[var(--accent)] shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-semibold">Extracted via AI OCR — NVIDIA Nemotron</div>
+                      <div className="text-xs text-[var(--text-muted)] mt-0.5">
+                        {po.notice ||
+                          "All OCR-extracted item names, counts, and prices remain fully editable below. Review against the PDF preview before saving or submitting."}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {po.has_pdf && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={handleRunNvidiaOcr}
+                        disabled={runningOcr || saving}
+                      >
+                        <ScanText className={cn("h-3.5 w-3.5", runningOcr && "animate-pulse")} />
+                        {runningOcr ? "Re-running NVIDIA OCR..." : "Re-run NVIDIA OCR"}
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowJsonPreview((v) => !v)}
+                    >
+                      <Code2 className="h-3.5 w-3.5" />
+                      {showJsonPreview ? "Hide JSON" : "View JSON"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleDownloadJson}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download JSON
+                    </Button>
                   </div>
                 </div>
+              </div>
+            )}
+
+            {showJsonPreview && (
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Compatible PO JSON (Item Names &amp; Counts — Reflects Live Edits)
+                  </div>
+                  <Button type="button" variant="outline" size="sm" onClick={handleDownloadJson}>
+                    <Download className="h-3.5 w-3.5" />
+                    Download .json
+                  </Button>
+                </div>
+                <pre className="max-h-64 overflow-auto rounded-lg bg-[var(--surface-muted)] p-3 text-xs font-mono-num">
+                  {JSON.stringify(liveCompatibleJson, null, 2)}
+                </pre>
               </div>
             )}
 
@@ -618,8 +726,8 @@ export function POReviewPage() {
                         <thead className="border-b border-[var(--border)] bg-[var(--surface-muted)] text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                           <tr>
                             <th className="px-2.5 py-2 text-left">SKU</th>
-                            <th className="px-2.5 py-2 text-left">Description</th>
-                            <th className="px-2.5 py-2 text-right">Qty</th>
+                            <th className="px-2.5 py-2 text-left">Item Name / Description</th>
+                            <th className="px-2.5 py-2 text-right">Count (Qty)</th>
                             <th className="px-2.5 py-2 text-right">Unit Price (₹)</th>
                             <th className="px-2.5 py-2 text-right">Line Total (₹)</th>
                             <th className="px-2.5 py-2 text-right">Row Check (Qty×Unit)</th>

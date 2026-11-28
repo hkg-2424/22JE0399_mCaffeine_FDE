@@ -67,6 +67,7 @@ class PDFExtractionResult:
     document_total_paise: int | None = None
     line_items: list[ParsedLineItem] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    ocr_json: dict[str, Any] | None = None
 
 
 def validate_and_open_pdf(pdf_bytes: bytes, max_bytes: int) -> pymupdf.Document:
@@ -532,8 +533,9 @@ def extract_po_with_nvidia_ocr(
     api_key: str,
     enabled: bool,
     timeout_seconds: float = 25.0,
+    vlm_model: str = "nvidia/nemotron-nano-12b-v2-vl",
 ) -> PDFExtractionResult:
-    """Stage 2: Consented NVIDIA Nemotron OCR fallback when Stage 1 PyMuPDF text is unusable."""
+    """Stage 2: Consented NVIDIA OCR fallback when Stage 1 PyMuPDF text is unusable."""
     from services.ocr_service import run_nvidia_ocr_on_document
 
     doc = validate_and_open_pdf(pdf_bytes, max_bytes=max_bytes)
@@ -561,6 +563,7 @@ def extract_po_with_nvidia_ocr(
             api_key=api_key,
             enabled=enabled,
             timeout_seconds=timeout_seconds,
+            vlm_model=vlm_model,
         )
         if not ocr_outcome.succeeded:
             return PDFExtractionResult(
@@ -569,6 +572,46 @@ def extract_po_with_nvidia_ocr(
                 notice=ocr_outcome.user_message,
             )
 
+        # Stage 2A path: Direct prompted JSON from NVIDIA VLM (already normalized via validation helpers)
+        if ocr_outcome.structured_data is not None:
+            sd = ocr_outcome.structured_data
+            items = [
+                ParsedLineItem(
+                    sku=it["sku"],
+                    description=it["description"],
+                    quantity=it["quantity"],
+                    unit_price_paise=it["unit_price_paise"],
+                    line_total_paise=it["line_total_paise"],
+                )
+                for it in sd["line_items"]
+            ]
+            warnings = []
+            if not sd["po_number"]:
+                warnings.append("PO number could not be extracted; please verify manually.")
+            if not sd["po_date"]:
+                warnings.append("PO date could not be extracted; please verify manually.")
+            if not sd["vendor_name"]:
+                warnings.append("Vendor name could not be extracted; please verify manually.")
+            if sd["document_total_paise"] is None:
+                warnings.append("Printed PO total could not be extracted; please verify manually.")
+
+            return PDFExtractionResult(
+                is_readable=True,
+                extraction_method="nvidia_ocr",
+                notice=(
+                    "Extracted as structured JSON via NVIDIA AI OCR. All header fields and "
+                    "item counts remain fully editable below before saving or submitting."
+                ),
+                po_number=sd["po_number"],
+                po_date=sd["po_date"],
+                vendor_name=sd["vendor_name"],
+                document_total_paise=sd["document_total_paise"],
+                line_items=items,
+                warnings=warnings,
+                ocr_json=ocr_outcome.ocr_json,
+            )
+
+        # Stage 2B path: CV bounding-box detections -> PyMuPDF layout row/table parser
         ocr_readable, _ocr_notice = assess_text_readability(ocr_outcome.full_text)
         if not ocr_readable:
             return PDFExtractionResult(
@@ -583,12 +626,40 @@ def extract_po_with_nvidia_ocr(
         header, all_items, warnings = _extract_structured_po_from_page_words(
             ocr_outcome.page_words
         )
+        canonical_json = {
+            "po_number": header["po_number"],
+            "po_date": header["po_date"].strftime("%d-%m-%Y") if header["po_date"] else None,
+            "vendor_name": header["vendor_name"],
+            "document_total": (
+                round(header["document_total_paise"] / 100.0, 2)
+                if header["document_total_paise"] is not None
+                else None
+            ),
+            "line_items": [
+                {
+                    "sku": it.sku,
+                    "item_name": it.description,
+                    "count": float(it.quantity) if it.quantity is not None else None,
+                    "unit_price": (
+                        round(it.unit_price_paise / 100.0, 2)
+                        if it.unit_price_paise is not None
+                        else None
+                    ),
+                    "line_total": (
+                        round(it.line_total_paise / 100.0, 2)
+                        if it.line_total_paise is not None
+                        else None
+                    ),
+                }
+                for it in all_items
+            ],
+        }
         return PDFExtractionResult(
             is_readable=True,
             extraction_method="nvidia_ocr",
             notice=(
-                "Extracted via AI OCR (NVIDIA Nemotron). Review all header fields and line "
-                "items against the original PDF before submitting."
+                "Extracted via AI OCR (NVIDIA Nemotron). All fields and item counts remain "
+                "fully editable below — review carefully before submitting."
             ),
             po_number=header["po_number"],
             po_date=header["po_date"],
@@ -596,6 +667,7 @@ def extract_po_with_nvidia_ocr(
             document_total_paise=header["document_total_paise"],
             line_items=all_items,
             warnings=warnings,
+            ocr_json=canonical_json,
         )
     finally:
         doc.close()

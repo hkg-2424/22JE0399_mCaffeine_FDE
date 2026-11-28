@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import httpx
@@ -12,7 +13,7 @@ from models import PurchaseOrder, db
 from services import ocr_service
 from services.pdf_parser import PDFUploadError, extract_po_with_nvidia_ocr, parse_po_pdf
 from services.validation import validate_purchase_order
-from tests.conftest import api_post, api_upload, auth_client
+from tests.conftest import api_patch, api_post, api_upload, auth_client
 
 REF_DIR = Path(__file__).resolve().parent.parent / "reference"
 
@@ -96,15 +97,77 @@ def _build_sample_4_nvidia_detections(*, total_override: str = "1,91,400.00", po
     }
 
 
-def _patch_fake_nvidia_client(monkeypatch, *, status_code: int = 200, payload: dict | None = None, exc: Exception | None = None, capture: list | None = None):
+def _build_sample_4_vlm_json(*, total_override: float = 191400.00, po_num: str = "PO-2026-005") -> dict:
+    """Build strict OpenAI-compatible NVIDIA VLM JSON response matching MASTER_PO_OCR_PROMPT."""
+    po_json = {
+        "po_number": po_num,
+        "po_date": "22-11-2026",
+        "vendor_name": "Green Leaf Naturals",
+        "document_total": total_override,
+        "line_items": [
+            {
+                "sku": "HY-305",
+                "item_name": "Niacinamide Face Toner 150ml",
+                "count": 600,
+                "unit_price": 88.00,
+                "line_total": 52800.00,
+            },
+            {
+                "sku": "HY-311",
+                "item_name": "Ceramide Moisturiser 50g",
+                "count": 450,
+                "unit_price": 132.00,
+                "line_total": 59400.00,
+            },
+            {
+                "sku": "MC-042",
+                "item_name": "Coffee Lip Balm 4.5g",
+                "count": 1200,
+                "unit_price": 28.50,
+                "line_total": 34200.00,
+            },
+            {
+                "sku": "HY-320",
+                "item_name": "Hyaluronic Sheet Mask 25ml",
+                "count": 1000,
+                "unit_price": 45.00,
+                "line_total": 45000.00,
+            },
+        ],
+    }
+    return {
+        "model": ocr_service.DEFAULT_NVIDIA_VLM_MODEL,
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": json.dumps(po_json),
+                },
+            }
+        ],
+    }
+
+
+def _patch_fake_nvidia_client(
+    monkeypatch,
+    *,
+    status_code: int = 200,
+    payload: dict | None = None,
+    cv_payload: dict | None = None,
+    vlm_status_code: int | None = None,
+    exc: Exception | None = None,
+    capture: list | None = None,
+):
     class FakeResp:
-        def __init__(self):
-            self.status_code = status_code
+        def __init__(self, code: int, body: dict | None):
+            self.status_code = code
+            self._body = body
 
         def json(self):
-            if payload is None:
+            if self._body is None:
                 raise ValueError("Invalid JSON")
-            return payload
+            return self._body
 
     class FakeClient:
         def __init__(self, *args, **kwargs):
@@ -121,7 +184,11 @@ def _patch_fake_nvidia_client(monkeypatch, *, status_code: int = 200, payload: d
                 capture.append({"url": url, "headers": headers, "json": json})
             if exc is not None:
                 raise exc
-            return FakeResp()
+            if url == ocr_service.NVIDIA_OCR_ENDPOINT and cv_payload is not None:
+                return FakeResp(status_code, cv_payload)
+            if url == ocr_service.NVIDIA_VLM_ENDPOINT and vlm_status_code is not None:
+                return FakeResp(vlm_status_code, payload)
+            return FakeResp(status_code, payload)
 
     monkeypatch.setattr(httpx, "Client", FakeClient)
 
@@ -179,7 +246,7 @@ def test_digital_samples_never_trigger_nvidia_ocr(app, monkeypatch):
     assert calls == []
 
 
-def test_sample_4_consented_nvidia_ocr_flow_and_submit(app, monkeypatch):
+def test_sample_4_consented_nvidia_vlm_master_prompt_and_post_ocr_edit(app, monkeypatch):
     if not (REF_DIR / "sample_4_garbled.pdf").exists():
         return
 
@@ -191,7 +258,7 @@ def test_sample_4_consented_nvidia_ocr_flow_and_submit(app, monkeypatch):
     _patch_fake_nvidia_client(
         monkeypatch,
         status_code=200,
-        payload=_build_sample_4_nvidia_detections(),
+        payload=_build_sample_4_vlm_json(),
         capture=captured,
     )
 
@@ -209,15 +276,22 @@ def test_sample_4_consented_nvidia_ocr_flow_and_submit(app, monkeypatch):
     data = ocr_resp.get_json()
 
     assert len(captured) == 1
-    assert captured[0]["url"] == ocr_service.NVIDIA_OCR_ENDPOINT
+    assert captured[0]["url"] == ocr_service.NVIDIA_VLM_ENDPOINT
     assert captured[0]["headers"]["Authorization"] == "Bearer nvapi-secret-test-key"
-    assert captured[0]["json"]["input"][0]["type"] == "image_url"
-    assert captured[0]["json"]["input"][0]["url"].startswith("data:image/png;base64,")
-    assert captured[0]["json"]["merge_levels"] == ["word"]
+    assert captured[0]["json"]["model"] == ocr_service.DEFAULT_NVIDIA_VLM_MODEL
+    assert captured[0]["json"]["response_format"] == {"type": "json_object"}
+    system_prompt = captured[0]["json"]["messages"][0]["content"]
+    assert "item_name" in system_prompt and "count" in system_prompt
+    user_parts = captured[0]["json"]["messages"][1]["content"]
+    assert any(p.get("type") == "image_url" and p["image_url"]["url"].startswith("data:image/png;base64,") for p in user_parts)
 
     assert data["ocr_succeeded"] is True
     assert data["extraction_method"] == "nvidia_ocr"
     assert data["extraction_method_label"] == "AI OCR — NVIDIA Nemotron"
+    assert data["ocr_json"]["line_items"][0]["item_name"] == "Niacinamide Face Toner 150ml"
+    assert data["ocr_json"]["line_items"][0]["count"] == 600.0
+    assert data["extracted_json"]["line_items"][2]["item_name"] == "Coffee Lip Balm 4.5g"
+    assert data["extracted_json"]["line_items"][2]["count"] == 1200.0
     assert data["po_number"] == "PO-2026-005"
     assert data["po_date"] == "2026-11-22"
     assert data["vendor_name"] == "Green Leaf Naturals"
@@ -226,19 +300,93 @@ def test_sample_4_consented_nvidia_ocr_flow_and_submit(app, monkeypatch):
     assert data["validation"]["is_valid"] is True
 
     # Ensure API key never leaks anywhere in serialized response
-    serialized_str = str(data)
-    assert "nvapi-secret-test-key" not in serialized_str
+    assert "nvapi-secret-test-key" not in str(data)
+
+    # Creator MUST still be able to edit item names & counts even AFTER OCR scanning!
+    edited = api_patch(
+        c2,
+        f"/api/pos/{po_id}",
+        {
+            "po_number": "PO-2026-005",
+            "po_date": "22-11-2026",
+            "vendor_name": "Green Leaf Naturals Pvt Ltd",
+            "document_total": "191400.00",
+            "line_items": [
+                {"sku": "HY-305", "description": "Niacinamide Face Toner 150ml (Batch B)", "quantity": "600", "unit_price": "88.00", "line_total": "52800.00"},
+                {"sku": "HY-311", "description": "Ceramide Moisturiser 50g", "quantity": "450", "unit_price": "132.00", "line_total": "59400.00"},
+                {"sku": "MC-042", "description": "Coffee Lip Balm 4.5g", "quantity": "1200", "unit_price": "28.50", "line_total": "34200.00"},
+                {"sku": "HY-320", "description": "Hyaluronic Sheet Mask 25ml", "quantity": "1000", "unit_price": "45.00", "line_total": "45000.00"},
+            ],
+        },
+    )
+    assert edited.status_code == 200
+    edited_data = edited.get_json()
+    assert edited_data["permissions"]["can_edit"] is True
+    assert edited_data["vendor_name"] == "Green Leaf Naturals Pvt Ltd"
+    assert edited_data["extracted_json"]["line_items"][0]["item_name"] == "Niacinamide Face Toner 150ml (Batch B)"
+    assert edited_data["extracted_json"]["line_items"][0]["count"] == 600.0
 
     # Submit and approve end-to-end
-    sub = api_post(c2, f"/api/pos/{po_id}/submit", {"remark": "Verified after NVIDIA OCR"})
+    sub = api_post(c2, f"/api/pos/{po_id}/submit", {"remark": "Verified after NVIDIA OCR & manual edit"})
     assert sub.status_code == 200
     assert sub.get_json()["status"] == "SUBMITTED"
 
-    # Approver can approve the OCR-extracted PO cleanly; creator gets 409 lock calling OCR after submit
+    # Creator gets 409 lock calling OCR after submit; approver can approve cleanly
     assert api_post(c2, f"/api/pos/{po_id}/ocr", {"consent": True}).status_code == 409
     app_resp = api_post(a1, f"/api/pos/{po_id}/approve", {"remark": "Approved"})
     assert app_resp.status_code == 200
     assert app_resp.get_json()["status"] == "APPROVED"
+
+
+def test_sample_4_cv_ocr_fallback_and_manual_to_ocr_reedit(app, monkeypatch):
+    if not (REF_DIR / "sample_4_garbled.pdf").exists():
+        return
+
+    app.config["NVIDIA_OCR_ENABLED"] = True
+    app.config["NVIDIA_API_KEY"] = "nvapi-secret-test-key"
+
+    captured: list = []
+    # Simulate VLM endpoint returning 404 -> automatic Stage 2B Nemotron OCR v2 CV fallback
+    _patch_fake_nvidia_client(
+        monkeypatch,
+        status_code=200,
+        vlm_status_code=404,
+        payload={"detail": "VLM not found"},
+        cv_payload=_build_sample_4_nvidia_detections(),
+        capture=captured,
+    )
+
+    c2 = auth_client(app, "creator2")
+    up = api_upload(c2, "/api/pos/upload", (REF_DIR / "sample_4_garbled.pdf").read_bytes(), "sample_4_garbled.pdf")
+    po_id = up.get_json()["id"]
+
+    # Creator manually enters partial item count first, then decides to scan via NVIDIA OCR
+    manual_edit = api_patch(
+        c2,
+        f"/api/pos/{po_id}",
+        {
+            "po_number": "PO-TEMP-1",
+            "po_date": "22-11-2026",
+            "vendor_name": "Temp Vendor",
+            "document_total": "100.00",
+            "line_items": [
+                {"sku": "TMP-1", "description": "Manual Item", "quantity": "1", "unit_price": "100.00", "line_total": "100.00"}
+            ],
+        },
+    )
+    assert manual_edit.status_code == 200
+    assert manual_edit.get_json()["permissions"]["can_edit"] is True
+
+    ocr_resp = api_post(c2, f"/api/pos/{po_id}/ocr", {"consent": True})
+    assert ocr_resp.status_code == 200
+    data = ocr_resp.get_json()
+    assert len(captured) == 2
+    assert captured[0]["url"] == ocr_service.NVIDIA_VLM_ENDPOINT
+    assert captured[1]["url"] == ocr_service.NVIDIA_OCR_ENDPOINT
+    assert data["extraction_method"] == "nvidia_ocr"
+    assert data["po_number"] == "PO-2026-005"
+    assert len(data["line_items"]) == 4
+    assert data["permissions"]["can_edit"] is True
 
 
 def test_nvidia_ocr_output_subject_to_math_and_duplicate_validation(app, monkeypatch):
@@ -272,11 +420,11 @@ def test_nvidia_ocr_output_subject_to_math_and_duplicate_validation(app, monkeyp
     assert "already exists" in err_msg.lower()
     assert "creator1" not in err_msg.lower()
 
-    # Case B: NVIDIA OCR misreads Grand Total -> saved with mismatch flagged, submit blocked with 400
+    # Case B: NVIDIA VLM JSON misreads Grand Total -> saved with mismatch flagged, submit blocked with 400
     _patch_fake_nvidia_client(
         monkeypatch,
         status_code=200,
-        payload=_build_sample_4_nvidia_detections(total_override="1,99,400.00", po_num="PO-2026-005"),
+        payload=_build_sample_4_vlm_json(total_override=199400.00, po_num="PO-2026-005"),
     )
     mis_resp = api_post(c2, f"/api/pos/{po_id}/ocr", {"consent": True})
     assert mis_resp.status_code == 200

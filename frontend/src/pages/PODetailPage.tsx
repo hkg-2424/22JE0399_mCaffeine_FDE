@@ -248,8 +248,8 @@ export function PODetailPage() {
                             <thead className="border-b border-[var(--border)] bg-[var(--surface-muted)] text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                               <tr>
                                 <th className="px-3 py-2 text-left">SKU</th>
-                                <th className="px-3 py-2 text-left">Description</th>
-                                <th className="px-3 py-2 text-right">Qty</th>
+                                <th className="px-3 py-2 text-left">Item Name / Description</th>
+                                <th className="px-3 py-2 text-right">Count (Qty)</th>
                                 <th className="px-3 py-2 text-right">Unit Price</th>
                                 <th className="px-3 py-2 text-right">Line Total</th>
                                 <th className="px-3 py-2 text-right">Check</th>

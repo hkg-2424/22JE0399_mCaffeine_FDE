@@ -57,6 +57,22 @@ export interface ActionHistoryEntry {
   server_timestamp_ist: string;
 }
 
+export interface ExtractedJSONItem {
+  sku: string | null;
+  item_name: string;
+  count: number | null;
+  unit_price: number | null;
+  line_total: number | null;
+}
+
+export interface ExtractedJSONPayload {
+  po_number: string | null;
+  po_date: string | null;
+  vendor_name: string | null;
+  document_total: number | null;
+  line_items: ExtractedJSONItem[];
+}
+
 export interface POPermissions {
   can_edit: boolean;
   can_submit: boolean;
@@ -82,6 +98,8 @@ export interface PurchaseOrder {
   extraction_method: string;
   extraction_method_label?: string;
   ocr_configured?: boolean;
+  extracted_json?: ExtractedJSONPayload;
+  ocr_json?: ExtractedJSONPayload;
   created_at: string | null;
   updated_at: string | null;
   updated_at_ist?: string;

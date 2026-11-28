@@ -31,7 +31,11 @@ from services.authorization import (
     login_required_page,
     require_creator_role,
 )
-from services.ocr_service import DEFAULT_OCR_TIMEOUT_SECONDS, is_nvidia_ocr_configured
+from services.ocr_service import (
+    DEFAULT_NVIDIA_VLM_MODEL,
+    DEFAULT_OCR_TIMEOUT_SECONDS,
+    is_nvidia_ocr_configured,
+)
 from services.pdf_parser import (
     PDFUploadError,
     extract_po_with_nvidia_ocr,
@@ -103,6 +107,26 @@ def serialize_po(po: PurchaseOrder, viewer: User | None = None) -> dict[str, Any
             po.extraction_method, po.extraction_method
         ),
         "ocr_configured": is_nvidia_ocr_configured(current_app.config),
+        "extracted_json": {
+            "po_number": po.po_number,
+            "po_date": format_date_ddmmyyyy(po.po_date) or None,
+            "vendor_name": po.vendor_name,
+            "document_total": (
+                round(po.document_total_paise / 100.0, 2)
+                if po.document_total_paise is not None
+                else None
+            ),
+            "line_items": [
+                {
+                    "sku": li.sku,
+                    "item_name": li.description,
+                    "count": float(li.quantity),
+                    "unit_price": round(li.unit_price_paise / 100.0, 2),
+                    "line_total": round(li.line_total_paise / 100.0, 2),
+                }
+                for li in po.line_items
+            ],
+        },
         "created_at": po.created_at.isoformat() if po.created_at else None,
         "updated_at": po.updated_at.isoformat() if po.updated_at else None,
         "updated_at_ist": format_timestamp_ist(po.updated_at),
@@ -764,6 +788,9 @@ def api_run_nvidia_ocr(po_id: int):
                     "NVIDIA_OCR_TIMEOUT_SECONDS", DEFAULT_OCR_TIMEOUT_SECONDS
                 )
             ),
+            vlm_model=str(
+                current_app.config.get("NVIDIA_VLM_MODEL") or DEFAULT_NVIDIA_VLM_MODEL
+            ),
         )
     except PDFUploadError as exc:
         return jsonify({"error": str(exc)}), 400
@@ -853,6 +880,8 @@ def api_run_nvidia_ocr(po_id: int):
     payload = serialize_po(refreshed, g.current_user)
     payload["ocr_succeeded"] = True
     payload["fallback_to_manual"] = False
+    if extracted.ocr_json is not None:
+        payload["ocr_json"] = extracted.ocr_json
     if extracted.notice:
         payload["notice"] = extracted.notice
     return jsonify(payload), 200

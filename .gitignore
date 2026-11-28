@@ -9,6 +9,8 @@ env/
 ENV/
 build/
 dist/
+!frontend/dist/
+!frontend/dist/**
 *.egg-info/
 .eggs/
 

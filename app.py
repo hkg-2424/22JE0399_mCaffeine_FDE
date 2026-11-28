@@ -7,7 +7,7 @@ import sys
 import uuid
 from pathlib import Path
 
-from flask import Flask, g, jsonify, render_template, request
+from flask import Flask, g, jsonify, render_template, request, send_from_directory
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -20,6 +20,7 @@ from routes.auth import auth_bp
 from routes.health import health_bp
 from routes.purchase_orders import po_bp
 from services.authorization import AuthorizationError, load_current_user
+from services.spa import FRONTEND_DIST_DIR
 from services.validation import (
     format_date_ddmmyyyy,
     format_inr,
@@ -103,6 +104,13 @@ def create_app(config_object: type[Config] | Config = Config, auto_init_db: bool
     app.register_blueprint(auth_bp)
     app.register_blueprint(po_bp)
     app.register_blueprint(approvals_bp)
+
+    @app.get("/assets/<path:filename>")
+    def serve_spa_assets(filename: str):
+        assets_dir = FRONTEND_DIST_DIR / "assets"
+        resp = send_from_directory(assets_dir, filename)
+        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return resp
 
     # Jinja template filters for consistent DD-MM-YYYY, IST, and INR formatting
     app.jinja_env.filters["ddmmyyyy"] = format_date_ddmmyyyy

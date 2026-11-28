@@ -22,6 +22,7 @@ from sqlalchemy import or_, select
 from database.seed import verify_password
 from models import User, db
 from services.authorization import login_required_api
+from services.spa import render_react_spa, should_serve_react_spa
 
 auth_bp = Blueprint("auth", __name__)
 
@@ -49,6 +50,8 @@ def _authenticate_user(identifier: str | None, password: str | None) -> User | N
 
 @auth_bp.get("/login")
 def login_page():
+    if should_serve_react_spa():
+        return render_react_spa()
     if getattr(g, "current_user", None) is not None:
         return redirect(url_for("po.dashboard"))
     return render_template("login.html", next_url=request.args.get("next", ""))

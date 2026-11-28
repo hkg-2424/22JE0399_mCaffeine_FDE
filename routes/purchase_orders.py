@@ -32,6 +32,7 @@ from services.authorization import (
     require_creator_role,
 )
 from services.pdf_parser import PDFUploadError, parse_po_pdf
+from services.spa import render_react_spa, should_serve_react_spa
 from services.storage import StorageError, StorageService
 from services.validation import (
     format_date_ddmmyyyy,
@@ -87,6 +88,7 @@ def serialize_po(po: PurchaseOrder, viewer: User | None = None) -> dict[str, Any
         "extraction_method": po.extraction_method,
         "created_at": po.created_at.isoformat() if po.created_at else None,
         "updated_at": po.updated_at.isoformat() if po.updated_at else None,
+        "updated_at_ist": format_timestamp_ist(po.updated_at),
         "line_items": [
             {
                 "id": li.id,
@@ -208,6 +210,7 @@ def _create_po_from_upload(user: User, file_storage) -> tuple[PurchaseOrder, str
                 )
             )
         db.session.commit()
+        db.session.expire_all()
     except IntegrityError as exc:
         db.session.rollback()
         storage.delete_pdf(object_path)
@@ -308,6 +311,8 @@ def _query_dashboard_pos(user: User, q: str, status_filter: str) -> dict[str, An
 
 @po_bp.get("/")
 def index():
+    if should_serve_react_spa():
+        return render_react_spa()
     if getattr(g, "current_user", None) is None:
         return redirect(url_for("auth.login_page"))
     return redirect(url_for("po.dashboard"))
@@ -316,6 +321,8 @@ def index():
 @po_bp.get("/dashboard")
 @login_required_page
 def dashboard():
+    if should_serve_react_spa():
+        return render_react_spa()
     q = request.args.get("q", "").strip()
     status_filter = request.args.get("status", "ALL").strip().upper()
     if status_filter not in ("ALL", "DRAFT", "SUBMITTED", "APPROVED", "REJECTED"):
@@ -385,6 +392,8 @@ def create_manual_po_page():
 @po_bp.get("/pos/<int:po_id>/review")
 @login_required_page
 def review_po_page(po_id: int):
+    if should_serve_react_spa():
+        return render_react_spa()
     po = get_authorized_po_for_creator_mutation(g.current_user, po_id)
     report = evaluate_po_validation(po)
     return render_template(
@@ -433,25 +442,15 @@ def save_po_page(po_id: int):
         return redirect(url_for("po.review_po_page", po_id=po_id))
 
 
-@po_bp.post("/pos/<int:po_id>/reextract")
-@login_required_page
-def reextract_po_page(po_id: int):
-    """Re-parse the stored original PDF to refresh extracted header & line items."""
-    po = get_authorized_po_for_creator_mutation(g.current_user, po_id)
+def _reextract_po_from_storage(po: PurchaseOrder) -> tuple[PurchaseOrder, str | None]:
+    """Download stored PDF, re-parse header/line items, and persist onto an editable PO."""
     if not po.original_pdf_storage_path:
-        flash("No original PDF is attached to this purchase order.", "warning")
-        return redirect(url_for("po.review_po_page", po_id=po_id))
+        raise PDFUploadError("No original PDF is attached to this purchase order.")
 
-    try:
-        pdf_bytes = _storage_service().download_pdf_bytes(po.original_pdf_storage_path)
-        extracted = parse_po_pdf(pdf_bytes, max_bytes=current_app.config["MAX_CONTENT_LENGTH"])
-    except (PDFUploadError, StorageError) as exc:
-        flash(str(exc), "danger")
-        return redirect(url_for("po.review_po_page", po_id=po_id))
-
+    pdf_bytes = _storage_service().download_pdf_bytes(po.original_pdf_storage_path)
+    extracted = parse_po_pdf(pdf_bytes, max_bytes=current_app.config["MAX_CONTENT_LENGTH"])
     if not extracted.is_readable:
-        flash(extracted.notice or "PDF text layer is unreadable.", "warning")
-        return redirect(url_for("po.review_po_page", po_id=po_id))
+        return po, extracted.notice or "PDF text layer is unreadable."
 
     try:
         po.po_number = extracted.po_number or po.po_number
@@ -478,17 +477,35 @@ def reextract_po_page(po_id: int):
                 )
             )
         db.session.commit()
-        flash("Re-extracted header and line items from the original PDF.", "success")
-    except IntegrityError:
+        db.session.expire_all()
+    except IntegrityError as exc:
         db.session.rollback()
-        flash("Re-extracted PO number conflicts with an existing PO.", "danger")
+        raise DuplicatePOError(extracted.po_number or (po.po_number or "")) from exc
 
+    return po, None
+
+
+@po_bp.post("/pos/<int:po_id>/reextract")
+@login_required_page
+def reextract_po_page(po_id: int):
+    """Re-parse the stored original PDF to refresh extracted header & line items."""
+    po = get_authorized_po_for_creator_mutation(g.current_user, po_id)
+    try:
+        _po, notice = _reextract_po_from_storage(po)
+        if notice:
+            flash(notice, "warning")
+        else:
+            flash("Re-extracted header and line items from the original PDF.", "success")
+    except (PDFUploadError, StorageError, DuplicatePOError) as exc:
+        flash(str(exc), "danger")
     return redirect(url_for("po.review_po_page", po_id=po_id))
 
 
 @po_bp.get("/pos/<int:po_id>")
 @login_required_page
 def detail_po_page(po_id: int):
+    if should_serve_react_spa():
+        return render_react_spa()
     po = get_authorized_po_for_view(g.current_user, po_id)
     report = evaluate_po_validation(po)
     return render_template(
@@ -670,6 +687,27 @@ def api_submit_po(po_id: int):
         return jsonify({"error": exc.message, "validation": exc.report.to_dict()}), 400
     except DuplicatePOError as exc:
         return jsonify({"error": str(exc)}), 409
+
+
+@po_bp.post("/api/pos/<int:po_id>/reextract")
+@login_required_api
+def api_reextract_po(po_id: int):
+    """Re-parse the stored original PDF for an editable DRAFT/REJECTED PO."""
+    po = get_authorized_po_for_creator_mutation(g.current_user, po_id)
+    try:
+        _po, notice = _reextract_po_from_storage(po)
+    except PDFUploadError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except StorageError as exc:
+        return jsonify({"error": str(exc)}), 502
+    except DuplicatePOError as exc:
+        return jsonify({"error": str(exc)}), 409
+
+    refreshed = get_authorized_po_for_view(g.current_user, po.id)
+    payload = serialize_po(refreshed, g.current_user)
+    if notice:
+        payload["notice"] = notice
+    return jsonify(payload), 200
 
 
 @po_bp.get("/api/pos/<int:po_id>/pdf")

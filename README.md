@@ -37,20 +37,20 @@ Seeded idempotently via `database/seed.py` (passwords configurable via environme
 
 ```mermaid
 flowchart LR
-    B[Browser / API Client] -->|HTTPS + Session Cookie + CSRF| F[Flask + Gunicorn]
+    B[React + Vite SPA in Browser] -->|HTTPS + Session Cookie + CSRF| F[Flask + Gunicorn]
     F -->|Auth & RBAC| A[services/authorization.py]
     F -->|Validate & Extract| P[services/pdf_parser.py]
     F -->|Private Upload / Signed URL| S[Supabase Storage: purchase-orders]
     F -->|ACID Tx + Unique Constraint| D[(Supabase PostgreSQL)]
 ```
 
-### Actual Upload Request Journey (`POST /pos/upload` & `POST /api/pos/upload`)
-1. **Browser -> Flask Backend:** User submits a multipart PDF upload with session cookie and CSRF token (`Flask-WTF` `CSRFProtect`).
+### Actual Upload Request Journey (`POST /api/pos/upload`)
+1. **Browser -> Flask Backend:** The React SPA submits a multipart PDF upload via `fetch` with session cookie and `X-CSRFToken` header (`Flask-WTF` `CSRFProtect`).
 2. **Authentication & Authorization (`app.py`, `services/authorization.py`):** `@app.before_request` resolves `g.current_user` from `session['user_id']`; `require_creator_role` verifies `is_creator=True` (`403` otherwise; `401` if unauthenticated on `/api/*`).
 3. **PDF Validation & Parsing (`services/pdf_parser.py`):** Verifies `<= 5 MB`, `%PDF-` header, unencrypted status, `<= 20` pages, and text-layer readability. Extracts header + line items (`extraction_method='text_layer'`) or flags unreadable PDFs (`extraction_method='manual'`). Performs a pre-check for duplicate normalized `po_number`.
 4. **Private Object Storage (`services/storage.py`):** Uploads raw PDF bytes to a randomized UUID path (`po-pdfs/YYYY/MM/<uuid>.pdf`) inside the private `purchase-orders` Supabase Storage bucket.
 5. **Database Persistence (`routes/purchase_orders.py`, `models.py`):** Inserts `PurchaseOrder` (`DRAFT`) and `POLineItem` rows in one PostgreSQL transaction. The DB-level `UNIQUE` constraint on normalized `po_number` rejects concurrent duplicates (`IntegrityError`), triggers `storage.delete_pdf()` cleanup, and returns `409` without leaking owner details.
-6. **HTTP Response:** Redirects browser to `/pos/<id>/review` (`302`) or returns serialized PO JSON (`201`).
+6. **HTTP Response:** Returns serialized PO JSON (`201`) so React navigates to `/pos/<id>/review`. In production, Flask serves the compiled Vite bundle (`frontend/dist`) on the same origin (`services/spa.py`).
 
 ---
 
@@ -99,17 +99,21 @@ Unreadable/scanned PDFs retain the original file in private storage and open a b
 ## 7. Local Setup & Testing
 
 ```bash
+# Backend
 python -m venv .venv
 source .venv/bin/activate  # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env       # Fill in local or Supabase values
 python -m database.seed
 python -m pytest -v
+
+# Frontend (compiled into frontend/dist and served by Flask)
+cd frontend && npm ci && npm run build && cd ..
 gunicorn --bind 0.0.0.0:5000 "app:create_app()"
 ```
 
-- **Libraries & Starter Templates:** Built from scratch (no starter template) using Flask 3.1, SQLAlchemy 2.1, `psycopg2-binary`, `bcrypt`, `Flask-WTF`, `PyMuPDF`, `httpx`, `gunicorn`, `pytest`, and Bootstrap 5.3 via CDN.
-- **Testing Summary:** Automated `pytest` suite (`tests/`) covers auth, CSRF, RBAC/IDOR, self-approval, atomic concurrency, validation, `₹1.00` tolerance, `/health` DB failure (`503`), all 4 reference PDFs, and independently generated synthetic PDFs. See [docs/testing_report.md](docs/testing_report.md).
+- **Libraries & Starter Templates:** Built from scratch (no starter template) using Flask 3.1, SQLAlchemy 2.1, `psycopg2-binary`, `bcrypt`, `Flask-WTF`, `PyMuPDF`, `httpx`, `gunicorn`, `pytest`, React 19 + Vite + TypeScript, Tailwind CSS v4, Radix/shadcn-pattern UI primitives, Lucide React, and Sonner (supporting Light, Dark, and System themes).
+- **Testing Summary:** Automated `pytest` suite (`32` tests in `tests/`) covers auth, CSRF, RBAC/IDOR, self-approval, atomic concurrency, validation, `₹1.00` tolerance, `/health` DB failure (`503`), React SPA asset serving, `/api/pos/<id>/reextract`, all 4 reference PDFs, and independently generated synthetic PDFs.
 
 ---
 

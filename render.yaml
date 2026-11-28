@@ -3,7 +3,7 @@ services:
     name: pep-procurement-hub
     runtime: python
     plan: free
-    buildCommand: pip install -r requirements.txt
+    buildCommand: pip install -r requirements.txt && (command -v npm >/dev/null 2>&1 && npm --prefix frontend ci && npm --prefix frontend run build || true)
     startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 60 "app:create_app()"
     healthCheckPath: /health
     envVars:

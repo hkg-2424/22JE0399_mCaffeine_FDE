@@ -48,6 +48,10 @@ sample_2_mismatch.pdf
 sample_3_resent.pdf
 sample_4_garbled.pdf
 
+# Frontend dependencies & Vite cache (keep frontend/dist built for reliable single-origin Render deploy)
+frontend/node_modules/
+frontend/.vite/
+
 # Testing & Coverage
 .pytest_cache/
 .coverage

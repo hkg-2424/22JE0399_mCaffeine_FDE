@@ -15,10 +15,19 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { PdfUploadDropzone } from "@/components/PdfUploadDropzone";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { useAuth } from "@/context/AuthContext";
+import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 interface AppShellProps {
@@ -47,7 +56,23 @@ export function AppShell({
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [creatingManual, setCreatingManual] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const handleManualCreateFromModal = async () => {
+    setCreatingManual(true);
+    try {
+      const po = await api.createManualPO();
+      setUploadModalOpen(false);
+      toast.info("Created blank manual DRAFT purchase order.");
+      navigate(`/pos/${po.id}/review`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to create draft PO.");
+    } finally {
+      setCreatingManual(false);
+    }
+  };
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -142,12 +167,16 @@ export function AppShell({
           </button>
         </div>
 
-        {user?.is_creator && onOpenUpload && (
+        {user?.is_creator && (
           <Button
             type="button"
             onClick={() => {
               setMobileOpen(false);
-              onOpenUpload();
+              if (onOpenUpload) {
+                onOpenUpload();
+              } else {
+                setUploadModalOpen(true);
+              }
             }}
             className={cn("w-full", collapsed && "px-0")}
             title="Upload PO PDF"
@@ -308,6 +337,25 @@ export function AppShell({
 
         <main className="flex-1 px-4 py-6 lg:px-7">{children}</main>
       </div>
+
+      <Dialog open={uploadModalOpen} onOpenChange={setUploadModalOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Upload Purchase Order PDF</DialogTitle>
+            <DialogDescription>
+              Select or drop a PO PDF (max 5 MB). Digital text layers are extracted automatically into an editable draft.
+            </DialogDescription>
+          </DialogHeader>
+          <PdfUploadDropzone
+            onUploaded={(po) => {
+              setUploadModalOpen(false);
+              navigate(`/pos/${po.id}/review`);
+            }}
+            onManualCreate={handleManualCreateFromModal}
+            creatingManual={creatingManual}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

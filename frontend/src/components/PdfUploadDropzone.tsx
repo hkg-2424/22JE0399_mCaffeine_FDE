@@ -59,6 +59,10 @@ export function PdfUploadDropzone({
 
   return (
     <div
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("button")) return;
+        if (!uploading) inputRef.current?.click();
+      }}
       onDragOver={(e) => {
         e.preventDefault();
         setDragging(true);
@@ -66,7 +70,7 @@ export function PdfUploadDropzone({
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
       className={cn(
-        "relative rounded-xl border-2 border-dashed p-6 transition-all bg-[var(--surface)]",
+        "relative rounded-xl border-2 border-dashed p-6 transition-all bg-[var(--surface)] cursor-pointer",
         dragging
           ? "border-[var(--accent)] bg-[var(--accent-soft)]/50 scale-[1.005]"
           : "border-[var(--border)] hover:border-[var(--accent)]/60"

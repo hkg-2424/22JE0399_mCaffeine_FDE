@@ -167,10 +167,6 @@ export function DashboardPage() {
       rejectedCount={counts.REJECTED}
       searchQuery={searchQuery}
       onSearchChange={setSearchQuery}
-      onOpenUpload={() => {
-        setShowUploadZone(true);
-        window.scrollTo({ top: 0, behavior: "smooth" });
-      }}
     >
       <div className="mx-auto max-w-7xl space-y-6 animate-enter">
         {/* Top Greeting Header */}

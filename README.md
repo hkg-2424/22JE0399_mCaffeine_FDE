@@ -1,38 +1,43 @@
 # PEP Procurement Hub
 
 **Candidate:** Harshkumar Gupta  
-**Admission Number:** 22JE0399  
-**Repository:** `22JE0399_mCaffeine_FDE`  
-**Live URL:** https://pep-procurement-hub.onrender.com/
+**Admission Number:** `22JE0399`  
+**Live Application:** https://pep-procurement-hub.onrender.com/  
+**GitHub Repository:** https://github.com/hkg-2424/22JE0399_mCaffeine_FDE  
 
 ---
 
-## 1. Objective & Implemented Scope
+## 1. Business Problem & Implemented Solution
 
-**PEP Procurement Hub** replaces PEP Brands' manual email-and-spreadsheet Purchase Order (PO) process with a server-enforced internal web application deployed on **Render** using **Flask**, **React + Vite + TypeScript + Tailwind CSS + shadcn/ui**, **Supabase PostgreSQL**, and private **Supabase Storage**.
+PEP Brands' brand and operations teams previously handled Purchase Orders (POs) through emailed PDFs, manual re-entry into shared spreadsheets, and informal WhatsApp/email approvals—leading to line-math mistakes, duplicate PO entries/payments, self-approval control gaps, lost files, and no reliable audit trail.
 
-- **Core A (Authentication, Authorization, Workflow & Audit History):** Complete. Session authentication with `bcrypt`, CSRF protection (`Flask-WTF`), server-side RBAC, `404` cross-creator IDOR isolation, self-approval block (including dual-role `lead1`), concurrency-safe state transitions (`DRAFT -> SUBMITTED -> APPROVED | REJECTED -> SUBMITTED`), and append-only audit history.
-- **Core B (Deployment, Hosted Database, Object Storage, Health & Secrets):** Complete and live on Render + Supabase (`render.yaml`, `/health`, private `purchase-orders` bucket with short-lived signed URLs, `.env.example` with variable names only, and structured `X-Request-ID` logging).
-- **Part 1 — PDF Reading (3-Stage Hybrid Pipeline):** **Level 1 and Level 2 complete, plus consented NVIDIA OCR fallback.** Digital PDFs (`<= 5 MB`) extract PO number, date, vendor, printed total, and all line items (including wrapped descriptions) via Stage 1 coordinate-aware PyMuPDF parsing (`services/pdf_parser.py`). When PyMuPDF detects an unreadable/garbled text layer (or incomplete structured layout), the PO opens with the original PDF preserved and offers an explicit user-consented **Stage 2 — Prompted NVIDIA OCR-to-JSON (`services/ocr_service.py`)** or **Stage 3 — Manual Entry** fallback.
-- **Optional Enterprise Enhancements (Strict Assignment Precedence Preserved):**
-  - **Draft-Only Soft Deletion (`DELETE /api/pos/<id>`):** Creators can soft-delete only their own unsubmitted `DRAFT` POs (preserving DB `po_number` uniqueness, PDF files, and audit logs). `SUBMITTED` deletion/withdrawal, `REJECTED` deletion (preserving fix-and-resubmit on the same record), and `APPROVED` changes remain strictly blocked (`409`).
-  - **Employee Access Request & Administrator Role (`admin1`):** External onboarding via `/request-access` (`POST /api/access-requests`) and isolated governance console (`/admin`) for approving/rejecting requests, assigning `Creator` / `Approver` / `Lead` roles, toggling active state with session invalidation, and viewing append-only `admin_audit_history`. Administrators cannot override financial validations, self-approval blocks, or PO lifecycle rules.
+**PEP Procurement Hub** replaces that workflow with a server-enforced web application deployed on **Render** (`Flask` + `React/Vite` single-origin bundle), **Supabase PostgreSQL**, and private **Supabase Storage**.
+
+### Compulsory Assignment Scope Completed
+- **Core A (Complete):** Password-hashed (`bcrypt`) authentication, CSRF protection (`Flask-WTF`), strict server-side RBAC, cross-creator `404` isolation, self-approval block (`lead1`), concurrency-safe workflow (`DRAFT -> SUBMITTED -> APPROVED | REJECTED -> SUBMITTED`), mandatory rejection reasons, and append-only `POActionHistory`.
+- **Core B (Complete):** Public Render deployment (`render.yaml`), hosted Supabase PostgreSQL with database `UNIQUE(po_number)` constraint, private `purchase-orders` Supabase Storage bucket with short-lived signed URLs (`300s`), `/health` DB readiness probe (`200` / `503`), structured request logging (`X-Request-ID`), and `.env.example` with variable names only.
+- **Part 1 — PDF Reading Levels 1 & 2 (Complete):** Up to `5 MB` PDF validation (`%PDF-`, unencrypted, `<= 20` pages), header metadata extraction (L1), full multi-line item table extraction (L2), deterministic currency/date normalization, integer-paise line/PO math checks (`±₹1.00`), global duplicate checks, editable review form, and manual entry fallback.
+
+### Optional Extensions (Beyond Compulsory Requirements)
+1. **Separated Hybrid AI Extraction Fallback:** Consented **NVIDIA Nemotron OCR (`nemotron-ocr-v2`)** -> **Deterministic Layout Parser** -> **Secondary Text LLM (`nvidia/nemotron-3.5-lightning-30b-a3b`)** for scanned/garbled PDFs, with raw OCR caching and prompt-injection guards.
+2. **DRAFT-Only Soft Deletion (`DELETE /api/pos/<id>`):** Creators can archive their own unsubmitted `DRAFT` POs while keeping `SUBMITTED` edits/withdrawals, `REJECTED` deletion, and `APPROVED` changes strictly blocked (`409`), preserving `po_number` uniqueness, PDFs, and audit logs.
+3. **Administrator Role & Employee Onboarding (`/request-access`, `/admin`):** Public self-service onboarding requests and an `admin1` console to approve/reject requests, assign roles, toggle active status (invalidating active sessions), and view `AdminAuditHistory`—without any bypass of PO financial or self-approval controls.
 
 ---
 
-## 2. Test Logins
+## 2. Verified Test Logins
 
-Seeded idempotently via `database/seed.py` (passwords configured via `DEMO_*_PASSWORD` environment variables):
+Seeded idempotently via `database/seed.py` from `DEMO_*_PASSWORD` environment variables (matching the live Render deployment):
 
-| Username | Email | Role(s) | Default Dev Password | Purpose |
+| Username | Email | Role(s) | Verified Disposable Password | Verification Purpose |
 |---|---|---|---|---|
-| `creator1` | `creator1@pepbrands.internal` | Creator | `PepCreator1!2026` | Upload, edit, and submit own POs |
-| `creator2` | `creator2@pepbrands.internal` | Creator | `PepCreator2!2026` | Verify cross-creator isolation |
-| `approver1` | `approver1@pepbrands.internal` | Approver | `PepApprover1!2026` | Approve or reject submitted POs |
-| `lead1` | `lead1@pepbrands.internal` | Creator + Approver | `PepLead1!2026` | Verify self-approval is blocked |
-| `admin1` *(Optional)* | `admin1@pepbrands.internal` | Administrator | `PepAdmin1!2026` | Onboarding requests, role assignment & employee status (no PO approval rights) |
+| `creator1` | `creator1@pepbrands.internal` | Creator | `Creator1Demo@2026` | Upload, extract, edit, and submit own POs |
+| `creator2` | `creator2@pepbrands.internal` | Creator | `Creator2Demo@2026` | Verify cross-creator isolation (`404`) |
+| `approver1` | `approver1@pepbrands.internal` | Approver | `Approver1Demo@2026` | Approve/reject submitted POs; blocked from edits (`403`) |
+| `lead1` | `lead1@pepbrands.internal` | Creator + Approver | `Lead1Demo@2026` | Verify self-approval/rejection is blocked (`403`) |
+| `admin1` *(Optional)* | `admin1@pepbrands.internal` | Administrator | `PepAdmin1!2026` | Review `/request-access`, manage roles/status (cannot approve POs) |
 
-> Production overrides these defaults via `DEMO_CREATOR1_PASSWORD`, `DEMO_CREATOR2_PASSWORD`, `DEMO_APPROVER1_PASSWORD`, `DEMO_LEAD1_PASSWORD`, and `DEMO_ADMIN1_PASSWORD` in Render. Mandatory test accounts (`creator1`, `creator2`, `approver1`, `lead1`) are protected against accidental deactivation or role stripping.
+> Compulsory demo accounts (`creator1`, `creator2`, `approver1`, `lead1`) are protected against deactivation or role removal (`PROTECTED_ASSIGNMENT_USERNAMES` in `services/admin_service.py`). Default fallbacks inside `config.py` are overridden by the live deployment's environment variables listed above.
 
 ---
 
@@ -40,102 +45,93 @@ Seeded idempotently via `database/seed.py` (passwords configured via `DEMO_*_PAS
 
 ```mermaid
 flowchart LR
-    B[React + Vite SPA] -->|HTTPS + Cookie + X-CSRFToken| F[Flask + Gunicorn on Render]
-    F -->|Auth & RBAC| A[services/authorization.py]
-    F -->|Stage 1 PyMuPDF| P[services/pdf_parser.py]
-    F -->|Stage 2 OCR| O[services/ocr_service.py -> nvidia/nemotron-ocr-v2]
-    F -->|Stage 4 Secondary Text LLM| L[services/llm_extractor.py -> nvidia/nemotron-3.5-lightning-30b-a3b]
-    F -->|Private Upload / Signed URL| S[Supabase Storage: purchase-orders]
-    F -->|ACID Tx + Unique PO #| D[(Supabase PostgreSQL)]
+    U[React 19 + Vite SPA] -->|HTTPS Cookie + X-CSRFToken| R[Flask 3.1 + Gunicorn on Render]
+    R -->|Session + RBAC| A[services/authorization.py]
+    R -->|Stage 1 PyMuPDF| P[services/pdf_parser.py]
+    R -->|Stage 2 OCR on Consent| O[services/ocr_service.py: nemotron-ocr-v2]
+    R -->|Stage 4 Text LLM if Stage 3 incomplete| L[services/llm_extractor.py: nemotron-3.5-lightning-30b-a3b]
+    R -->|Private Bucket + Signed URL| S[Supabase Storage: purchase-orders]
+    R -->|ACID Tx + Unique PO #| D[(Supabase PostgreSQL)]
 ```
 
-### Upload Request Journey (`POST /api/pos/upload` & `POST /api/pos/<id>/ocr`)
-1. **Browser -> Flask Backend:** The React SPA submits a multipart PDF upload via `fetch` with the session cookie and `X-CSRFToken` header (`CSRFProtect`).
-2. **Authentication & Authorization (`app.py`, `services/authorization.py`):** `@app.before_request` loads `g.current_user` from `session['user_id']`; `require_creator_role` enforces `is_creator=True` (`401` if unauthenticated on `/api/*`, `403` for non-creators).
-3. **Stage 1 — PyMuPDF Validation & Extraction (`services/pdf_parser.py`):** Verifies `<= 5 MB`, `%PDF-` magic bytes, unencrypted status, `<= 20` pages, and text-layer readability. Extracts header + line items (`Text Layer — PyMuPDF`). Unreadable PDFs (`sample_4_garbled.pdf`) never auto-send document images externally; they save safely as `Manual Entry` drafts while pre-checks still enforce normalized `po_number` uniqueness.
-4. **Private Object Storage (`services/storage.py`):** Uploads raw PDF bytes to a randomized UUID path (`po-pdfs/YYYY/MM/<uuid>.pdf`) in the private `purchase-orders` Supabase Storage bucket.
-5. **Stages 2 -> 3 -> 4 on Review (`POReviewPage.tsx`, `POST /api/pos/<id>/ocr`):** For unreadable or incomplete PDFs, the UI presents an explicit consent prompt covering both external stages (**Extract using OCR** vs **Enter details manually**). With `consent: true`, **Stage 2** (`services/ocr_service.py`) renders up to 2 compact JPEGs (`<= 170 KB` base64) to `nvidia/nemotron-ocr-v2` and caches the layout-ordered OCR output in `ocr_cached_text` / `ocr_cached_words_json` so retries do not repeat image OCR calls. **Stage 3** runs deterministic coordinate-aware parsing (`extraction_method='nvidia_ocr'`), bypassing any LLM when complete. Only when Stage 3 fails or returns incomplete fields does **Stage 4** (`services/llm_extractor.py`) prompt the secondary text LLM (`nvidia/nemotron-3.5-lightning-30b-a3b`) with strict prompt-injection isolation (`<UNTRUSTED_OCR_DOCUMENT>`) and strict JSON validation (`extraction_method='nvidia_ocr_llm'`). Disabled, timed-out, rate-limited, or malformed responses preserve the PDF and fall back to `Manual Entry`.
-6. **Database Persistence (`routes/purchase_orders.py`, `models.py`):** Inserts/updates `PurchaseOrder` (`DRAFT`) and `POLineItem` rows in one PostgreSQL transaction. PyMuPDF, NVIDIA OCR, and secondary LLM outputs all pass identical `services/validation.py` checks (`₹1.00` tolerance) and DB `UNIQUE` `po_number` enforcement (`409` on duplicates without exposing creator details).
-7. **HTTP Response:** Returns serialized PO JSON (`201` on upload, `200` on review/OCR) so the React SPA renders `/pos/<id>/review` from the Vite bundle (`frontend/dist`) served on the same origin (`services/spa.py`).
+1. **Browser -> Backend (`PdfUploadDropzone.tsx` -> `POST /api/pos/upload`):** React sends multipart PDF bytes with the `HttpOnly` session cookie and `X-CSRFToken` header (`CSRFProtect`).
+2. **Auth & Role Guard (`app.py`, `services/authorization.py`):** `@app.before_request` runs `load_current_user()` (clearing deactivated sessions); `require_creator_role` enforces `is_creator=True`.
+3. **Stage 1 Validation & PyMuPDF Parse (`services/pdf_parser.py`):** Validates `<= 5 MB`, `%PDF-` header, non-encrypted PDF, `<= 20` pages. Digital readable PDFs extract header + line items (`Text Layer — PyMuPDF`). Duplicate PO numbers are checked (`409` without leaking owner details). Unreadable/garbled PDFs do **not** call external APIs automatically; they open as `Manual Entry` drafts.
+4. **Private Object Storage (`services/storage.py`):** Raw PDF bytes upload to a UUID object key (`po-pdfs/YYYY/MM/<uuid>.pdf`) inside private Supabase Storage (`purchase-orders`).
+5. **Consented Stages 2 -> 3 -> 4 (`POReviewPage.tsx` -> `POST /api/pos/<id>/ocr`):** For unreadable PDFs, the creator chooses between manual entry and consented external AI extraction (one consent covers both external stages):
+   - **Stage 2 (`services/ocr_service.py`):** Renders up to `2` pages as JPEGs (`<= 170 KB` base64/page) to `ai.api.nvidia.com/v1/cv/nvidia/nemotron-ocr-v2` (fallback `v1`), caching word bounding boxes and layout text on `PurchaseOrder` (`ocr_cached_text`, `ocr_cached_words_json`) so re-parsing avoids duplicate OCR calls.
+   - **Stage 3 (`_extract_structured_po_from_page_words`):** Runs deterministic coordinate-aware parsing on OCR words (`nvidia_ocr`). Complete extractions bypass the text LLM entirely.
+   - **Stage 4 (`services/llm_extractor.py`):** Invoked only when Stage 3 fails/incomplete, sending cached layout text wrapped in `<UNTRUSTED_OCR_DOCUMENT>` anti-injection delimiters to `nvidia/nemotron-3.5-lightning-30b-a3b`. Strict JSON validation rejects malformed outputs, forbids inventing missing values (`null` returned), and preserves printed financial discrepancies for deterministic checks (`nvidia_ocr_llm`).
+   - **Manual Entry Fallback:** If OCR/LLM is disabled, unconfigured, rate-limited (`429`), out of credits (`402`), timed out (`22s` wall-clock cap), or invalid JSON, the original PDF stays stored, a non-blocking warning appears, and manual editing/submission continues normally.
+6. **Database Commit & Response (`routes/purchase_orders.py`, `services/workflow.py`):** Saves header, line items, and validation status in one PostgreSQL transaction and returns JSON (`201`/`200`) to render `/pos/<id>/review`.
 
 ---
 
-## 4. Readable vs. Unreadable PDF Detection, Separated OCR & Secondary LLM
+## 4. PDF Readability Detection (`assess_text_readability`)
 
-`assess_text_readability()` (`services/pdf_parser.py`) avoids naive character-count checks by evaluating:
-1. Minimum non-whitespace character count (`>= 25`).
-2. Suspicious non-ASCII / Latin-1 glyph ratio (`> 5%` rejects garbled encodings such as `sample_4_garbled.pdf`).
-3. Alphabetic word count, alphanumeric density (`>= 45%`), and PO domain keyword hits (`>= 2`).
+Implemented in `services/pdf_parser.py` (`L107-143`) rather than a naive character-count check:
+1. Requires `>= 25` non-whitespace characters (`< 25` classifies as scanned/empty image).
+2. Flags garbled encodings (`sample_4_garbled.pdf`) when suspicious non-ASCII/control characters exceed **5%** of compact characters (`suspicious_ratio > 0.05`).
+3. Requires `>= 5` alphabetic words, alphanumeric density `>= 45%`, and `>= 2` PO domain keywords (such as `purchase`, `vendor`, `total`, `sku`, `qty`, `amount`, `date`).
 
-**Separated Optical OCR (`services/ocr_service.py`) -> Deterministic Parse -> Secondary Text LLM (`services/llm_extractor.py`):**
-- **Clean Digital Bypass:** Complete digital PDFs (including financial mismatches and duplicates) stop at Stage 1 PyMuPDF and never invoke either external model.
-- **Stage 2 Optical OCR (`nvidia/nemotron-ocr-v2`, fallback `nemotron-ocr-v1`):** Extracts word-level bounding boxes and layout-ordered lines from compact JPEG renders (`<= 2` pages, `<= 170 KB` base64/page). Raw OCR output is cached on the PO (`ocr_cached_text` / `ocr_cached_words_json`) so re-parsing never repeats external OCR requests unless explicitly forced.
-- **Stage 3 Deterministic OCR Parser:** Parses NVIDIA word bounding boxes with `_extract_header_fields` / `_extract_line_items`. When complete (`po_number`, `po_date`, `vendor_name`, `document_total`, valid line items), the secondary LLM is bypassed (`llm_invoked=False`).
-- **Stage 4 Secondary Text LLM (`nvidia/nemotron-3.5-lightning-30b-a3b` on `integrate.api.nvidia.com/v1/chat/completions`):** Reuses the same backend-only `NVIDIA_API_KEY` (`NVIDIA_LLM_ENABLED`, `NVIDIA_LLM_MODEL`) ONLY when Stage 3 fails or returns incomplete fields. Uses `<UNTRUSTED_OCR_DOCUMENT>` delimiters to block prompt injections embedded in supplier text, forbids inventing missing values (returns `null`), forbids correcting financial errors, validates strict schema types (`validate_and_normalize_llm_po_json`), and runs all `services/validation.py` checks (`₹1.00` tolerance + DB duplicate protection). Total OCR + LLM processing shares one bounded wall-clock timeout (`NVIDIA_OCR_TIMEOUT_SECONDS=22`).
-- **Privacy & Manual Fallback:** Neither external service receives documents without explicit user consent, raw supplier text is never written to logs, and creators always retain full inline editing (`item_name` / `description`, `count` / `quantity`, `unit_price`, `line_total`, **View/Download JSON**, **Retry Parsing (Cached OCR)**) or clean manual fallback on any upstream error.
+Handled messiness includes varied date formats (`DD-MM-YYYY`, `DD/MM/YYYY`, `DD.MM.YYYY`, `15 Nov 2026`), Indian/plain currency strings (`₹1,24,500.00`, `Rs. 124500`, `INR 1,24,500`), varied header labels (`PO Number`, `Purchase Order No.`, `Order Date`, `Grand Total`), `Sr.` columns, and multi-line wrapped item descriptions.
 
 ---
 
-## 5. Authorization Rules & Status Code Decisions
+## 5. Authorization Rules, HTTP Decisions & Data Integrity
 
-All rules execute server-side regardless of UI state:
-
-| Rule | HTTP | Code Location |
+| Security / Integrity Control | HTTP | Exact Code Location |
 |---|---|---|
-| Unauthenticated `/api/*` request | `401` | `login_required_api` (`services/authorization.py`) |
-| Non-approver calling approve/reject | `403` | `require_approver_role` (`services/authorization.py`) |
-| Self-approval/rejection (including `lead1`) | `403` | `get_authorized_po_for_decision` (`services/authorization.py`) & `WHERE creator_id != user.id` (`services/workflow.py`) |
-| Approver modifying another creator's PO | `403` | `get_authorized_po_for_creator_mutation` (`services/authorization.py`) |
-| Creator accessing another creator's PO/PDF/history | `404` | `get_authorized_po_for_view` (`services/authorization.py`) — `404` chosen over `403` to prevent IDOR enumeration |
-| Non-admin calling `/admin` or `/api/admin/*` | `403` | `require_admin_role` (`services/authorization.py`) |
-| Deleting non-DRAFT (`SUBMITTED`/`REJECTED`/`APPROVED`) or `/withdraw` | `409` | `soft_delete_draft_po` (`services/admin_service.py`) & `api_withdraw_po_blocked` (`routes/purchase_orders.py`) |
-| Invalid state transition / locked PO / concurrent approval / duplicate request | `409` | Conditional `UPDATE ... WHERE id=? AND status=?` (`services/workflow.py`, `services/admin_service.py`) |
-| Deactivated user session or pending applicant login | `401` | `load_current_user` (`services/authorization.py`), `_authenticate_user` (`routes/auth.py`) |
-| Blank rejection reason / math or field validation error | `400` | `reject_po`, `submit_po`, `reject_access_request` (`services/workflow.py`, `services/admin_service.py`) |
+| Session loading & deactivated user revocation | `401` | `load_current_user` (`services/authorization.py:L27-39`), `_authenticate_user` (`routes/auth.py:L39-50`) |
+| Unauthenticated API access | `401` | `login_required_api` (`services/authorization.py:L42-51`) |
+| Creator/Approver/Admin role guard | `403` | `require_creator_role` (`L66-69`), `require_approver_role` (`L72-75`), `require_admin_role` (`L78-81`) |
+| Self-approval/rejection blocked (including `lead1`) | `403` | `get_authorized_po_for_decision` (`L171-175`), `WHERE creator_id != user.id` (`services/workflow.py:L234,L273`) |
+| Approver attempting creator mutation | `403` | `get_authorized_po_for_creator_mutation` (`services/authorization.py:L140-143`) |
+| Cross-creator PO/PDF access (IDOR defense) | `404` | `get_authorized_po_for_view` (`services/authorization.py:L105-126`) |
+| Duplicate `po_number` / state lock / concurrent approval / non-DRAFT delete | `409` | `services/workflow.py` (`update_po_contents`, `submit_po`, `approve_po`, `reject_po`), `services/admin_service.py` (`soft_delete_draft_po:L430`), `routes/purchase_orders.py:L753-768` |
+| Missing CSRF, blank reject reason, failed math/required checks | `400` | `services/validation.py:L250-380`, `services/workflow.py:L259-295`, `CSRFProtect` (`app.py`) |
 
-- **Design Assumptions:** Approvers may view `SUBMITTED` POs plus POs they personally decided (read-only), never other creators' private `DRAFT`s. Header-only POs with 0 line items may be submitted if header fields are complete and explicitly display **`Line items not checked`**.
-
----
-
-## 6. Key Technical Decisions & Stack
-
-- **Frontend:** React 19, Vite, TypeScript, Tailwind CSS v4, shadcn/ui-pattern Radix primitives, Lucide React, and Sonner (Light/Dark/System themes). Built from scratch (no starter template).
-- **Backend & Persistence:** Python, Flask 3.1, Gunicorn, SQLAlchemy 2.1, `psycopg2-binary`, `bcrypt`, `Flask-WTF`, PyMuPDF (`pymupdf`), and `httpx` against Supabase PostgreSQL and private Supabase Storage (`SIGNED_URL_TTL_SECONDS=300`).
-- **Money & Dates:** Monetary amounts stored as `BIGINT` integer paise (`1 INR = 100 paise`) with `Decimal` (`ROUND_HALF_UP`) math, never floats. Dates stored as SQL `DATE` (`YYYY-MM-DD`) and rendered as `DD-MM-YYYY` (timestamps in UTC, displayed in IST).
-- **Normalized PO Uniqueness:** `normalize_po_number` trims/collapses whitespace and uppercases; empty strings map to `NULL` so multiple incomplete manual drafts can coexist while non-empty PO numbers remain globally unique.
-- **HTTPS API CSRF:** `WTF_CSRF_SSL_STRICT = False` in `config.py` allows `curl`/API clients over HTTPS to authenticate using `X-CSRFToken` without requiring a browser `Referer` header, while missing or invalid tokens still return `400`.
+- **401 vs 403 vs 404 Rationale:** Unauthenticated `/api/*` requests and inactive/pending logins return `401`. Authenticated users lacking the required role or attempting self-approval/approver-mutation on a visible record receive `403`. Accessing another creator's PO by ID returns **`404`** (`get_authorized_po_for_view`) rather than `403` so attackers cannot enumerate whether private PO IDs or drafts exist.
+- **Uniqueness, Atomicity & Paise Math:** Normalized uppercase `po_number` (`normalize_po_number`) carries a DB `UNIQUE` constraint across all POs including soft-deleted drafts (`NULL` allowed for incomplete manual drafts). Approvals and edits use conditional SQL `UPDATE ... WHERE id = :id AND status = ...` checks (`rowcount == 1`) so concurrent clicks cannot double-approve or overwrite submitted POs. All money is stored as `BIGINT` integer paise (`1 INR = 100 paise`) computed with `Decimal` (`ROUND_HALF_UP`) within `±₹1.00` (`100` paise) tolerance; header-only POs display **`Line items not checked`**.
 
 ---
 
-## 7. Local Setup & Verification
+## 6. Tech Stack, Engineering Decisions & Libraries
+
+- **Frontend:** Built from scratch (no external starter template) using **React 19**, **TypeScript**, **Vite 8**, **Tailwind CSS v4**, Radix UI primitives (shadcn/ui component pattern), `lucide-react`, and `sonner`, compiled into tracked `frontend/dist/` and served single-origin by Flask (`services/spa.py`) to avoid cross-origin cookie issues.
+- **Backend:** **Python 3.12**, **Flask 3.1.2**, **Flask-WTF 1.3.0**, **SQLAlchemy 2.1.6**, **psycopg2-binary**, **bcrypt 5.0.0**, **PyMuPDF 1.28.2**, **httpx 0.28.1**, and **Gunicorn 27.0.1** (`--workers 1 --threads 4 --timeout 60` for Render 512 MB RAM).
+- **CSRF Configuration (`config.py:L52`):** `WTF_CSRF_SSL_STRICT = False` lets HTTPS API clients (`curl`/`httpx`/Postman) submit valid `X-CSRFToken` headers without browser `Referer` restrictions while still rejecting missing/invalid tokens (`400`).
+
+---
+
+## 7. Local Setup & Test Results
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
+source .venv/bin/activate       # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env       # Populate Supabase, SECRET_KEY, and demo passwords
-python -m database.seed
-python -m pytest -v
-
-# Optional frontend rebuild (compiled bundle is already tracked in frontend/dist/)
-cd frontend && npm ci && npm run build && cd ..
+cp .env.example .env            # Configure DATABASE_URL, SECRET_KEY, Supabase, and DEMO_*_PASSWORD
+python -m database.seed         # Seeds 4 compulsory accounts + optional admin1
+python -m pytest -v             # Runs local unit/integration suite
+cd frontend && npm ci && npm run build && cd ..   # Optional: rebuild SPA bundle
 gunicorn --bind 0.0.0.0:5000 "app:create_app()"
 ```
 
-- **Local Automated Suite (`python -m pytest -v`):** **58 passed**, **0 failed**, **6 skipped** (live tests skip when `LIVE_BASE_URL` is unset). Includes separated optical OCR -> deterministic parser -> secondary text LLM + prompt-injection/malformed-JSON/OCR-caching tests (`tests/test_ocr.py`), DRAFT soft-delete + lifecycle lock + concurrency protections (`tests/test_po_deletion.py`), and onboarding / admin governance / deactivated session invalidation (`tests/test_admin_onboarding.py`).
-- **Live Render E2E Suite (`LIVE_BASE_URL=https://pep-procurement-hub.onrender.com python -m pytest tests/test_live_e2e.py -v`):** Re-verified after deployment covering `/health`, all mandatory logins + `admin1`, digital & mismatch workflows, duplicate PO block, Sample 4 OCR/manual fallback, access-request onboarding + draft deletion, RBAC/IDOR, concurrent approvals, signed PDF URLs, and Playwright desktop/mobile UI.
-- **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs `pytest` and `frontend` `npm run build` (`tsc -b && vite build`) on every push to `main`.
+- **Local Automated Suite (`python -m pytest -v`):** **58 passed, 0 failed, 6 skipped** (the 6 live tests skip unless `LIVE_BASE_URL` is set). Note: `tests/test_ocr.py` tests NVIDIA CV OCR + text LLM stages using mocked `respx` HTTP responses.
+- **Live Render E2E Suite (`LIVE_BASE_URL=https://pep-procurement-hub.onrender.com python -m pytest tests/test_live_e2e.py -v`):** **6 passed, 0 failed**—verifying `/health`, SPA bundle serving, sample 1–4 upload/duplicate/mismatch/garbled behavior, signed Supabase PDF downloads, RBAC/IDOR, concurrent approval locking, Playwright desktop/mobile UI (`creator1`, `approver1`, `/request-access`, `admin1`), onboarding, and `DRAFT` deletion.
+- **CI:** `.github/workflows/ci.yml` executes `python -m pytest -v` and `frontend` `npm run build` (`tsc -b && vite build`) on pushes/PRs to `main`.
 
 ---
 
-## 8. Known Limitations, Free-Tier Gotchas & Future Work
+## 8. Known Limitations, Privacy & Next Steps
 
-- **Free-Tier Behavior:** Render free tier sleeps after inactivity (~30–60 s cold start) and caps RAM at 512 MB. Supabase free projects auto-pause after ~7 days of inactivity (restore from the Supabase dashboard if `/health` returns `503`).
-- **NVIDIA OCR Limits & External Data:** Free-tier NVIDIA API keys enforce rate/credit quotas (`429`/`402`), processing is bounded to the first 2 PDF pages (`MAX_OCR_PAGES = 2`) to prevent worker timeouts, and consented OCR transmits rendered page images externally to `integrate.api.nvidia.com` / `ai.api.nvidia.com`. When `NVIDIA_API_KEY` is unset or `NVIDIA_OCR_ENABLED=false`, OCR cleanly defaults to unavailable/manual fallback.
-- **Next Steps:** Configure production `NVIDIA_API_KEY` on Render for live scanned-PO testing, add multi-page OCR batching or self-hosted OCR workers for sensitive documents, and add email/Slack notifications.
+- **Free-Tier Limits:** Render free tier sleeps after inactivity (~30–60 s cold start) and caps RAM at 512 MB. Supabase free projects auto-pause after ~7 days without traffic—resume from the Supabase dashboard Project Overview before testing if `/health` returns `503`.
+- **AI OCR Quotas & Privacy:** `NVIDIA_OCR_ENABLED` / `NVIDIA_API_KEY` are optional environment controls; free-tier keys enforce rate/credit caps (`429`/`402`), and `MAX_OCR_PAGES = 2` limits external latency under Gunicorn timeouts. Consented OCR transmits rendered PO page images and extracted text to NVIDIA endpoints (`ai.api.nvidia.com` / `integrate.api.nvidia.com`); future sensitive deployments can swap to a self-hosted OCR worker (e.g., PaddleOCR/Tesseract container).
+- **Future Work:** Email/Slack status notifications, async background queue for multi-page (`>2`) scanned POs, and vendor master auto-matching.
 
 ---
 
-## 9. AI Transcript
+## 9. AI Disclosure & Transcripts
 
-Unedited AI development transcripts are stored in [`ai-session/`](ai-session/README.md).
+- **AI Tools & Skills Used:** **ChatGPT** (initial problem breakdown and architecture planning) and **Google Antigravity** (single continuous conversation `8d66e096-fd09-4250-955a-ab390429c50c` for full-stack implementation, debugging, deployment, and verification; built-in `antigravity-guide` docs reference consulted for transcript export support). No separate inline autocomplete tool was used independently.
+- **Transcripts Directory:** See [`ai-session/README.md`](ai-session/README.md), [`ai-session/antigravity-session.md`](ai-session/antigravity-session.md), and [`ai-session/chatgpt-planning.md`](ai-session/chatgpt-planning.md).

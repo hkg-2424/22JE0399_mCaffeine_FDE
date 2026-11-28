@@ -100,10 +100,7 @@ export function POReviewPage() {
   }, [hydrateFromPO, navigate, poId]);
 
   const liveMath = useMemo(() => {
-    let sumPaise = 0;
-    let rowErrorCount = 0;
-
-    const rowChecks = rows.map((row) => {
+    const rowDetails = rows.map((row) => {
       const q = parseNumericInput(row.quantity);
       const u = parseNumericInput(row.unit_price);
       const lt = parseNumericInput(row.line_total);
@@ -114,35 +111,51 @@ export function POReviewPage() {
           ? Math.round(q * u * 100)
           : NaN;
       const linePaise = Number.isFinite(lt) && lt > 0 ? Math.round(lt * 100) : NaN;
-
-      if (Number.isFinite(linePaise)) sumPaise += linePaise;
-      else if (Number.isFinite(computedPaise)) sumPaise += computedPaise;
+      const contributedPaise = Number.isFinite(linePaise)
+        ? linePaise
+        : Number.isFinite(computedPaise)
+          ? computedPaise
+          : 0;
 
       if (!validNums || !row.description.trim()) {
-        rowErrorCount += 1;
         return {
-          valid: false,
-          computedDisplay: Number.isFinite(computedPaise)
-            ? formatINRPlainFromNumber(computedPaise / 100)
-            : "—",
-          badge: "Invalid (> 0)",
+          contributedPaise,
+          hasError: true,
+          check: {
+            valid: false,
+            computedDisplay: Number.isFinite(computedPaise)
+              ? formatINRPlainFromNumber(computedPaise / 100)
+              : "—",
+            badge: "Invalid (> 0)",
+          },
         };
       }
       const diffPaise = Math.abs(computedPaise - linePaise);
       if (diffPaise <= 100) {
         return {
-          valid: true,
-          computedDisplay: formatINRPlainFromNumber(computedPaise / 100),
-          badge: "OK",
+          contributedPaise,
+          hasError: false,
+          check: {
+            valid: true,
+            computedDisplay: formatINRPlainFromNumber(computedPaise / 100),
+            badge: "OK",
+          },
         };
       }
-      rowErrorCount += 1;
       return {
-        valid: false,
-        computedDisplay: formatINRPlainFromNumber(computedPaise / 100),
-        badge: `Diff ${formatINRPlainFromNumber(diffPaise / 100)}`,
+        contributedPaise,
+        hasError: true,
+        check: {
+          valid: false,
+          computedDisplay: formatINRPlainFromNumber(computedPaise / 100),
+          badge: `Diff ${formatINRPlainFromNumber(diffPaise / 100)}`,
+        },
       };
     });
+
+    const rowChecks = rowDetails.map((d) => d.check);
+    const sumPaise = rowDetails.reduce((acc, d) => acc + d.contributedPaise, 0);
+    const rowErrorCount = rowDetails.filter((d) => d.hasError).length;
 
     const printedVal = parseNumericInput(documentTotal);
     const printedPaise = Number.isFinite(printedVal) ? Math.round(printedVal * 100) : NaN;

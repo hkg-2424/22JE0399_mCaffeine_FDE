@@ -6,6 +6,7 @@ import io
 import re
 from concurrent.futures import ThreadPoolExecutor
 
+from config import TestingConfig
 from tests.conftest import api_patch, api_post, auth_client, make_synthetic_po_pdf
 
 
@@ -25,7 +26,7 @@ def test_browser_upload_review_submit_reject_resubmit_approve_flow(app):
     csrf = _extract_html_csrf(login_page.data)
     r_login = c1.post(
         "/login",
-        data={"csrf_token": csrf, "username": "creator1", "password": "PepCreator1!2026"},
+        data={"csrf_token": csrf, "username": "creator1", "password": TestingConfig.DEMO_CREATOR1_PASSWORD},
         follow_redirects=True,
     )
     assert r_login.status_code == 200
@@ -76,7 +77,7 @@ def test_browser_upload_review_submit_reject_resubmit_approve_flow(app):
     ap_csrf = _extract_html_csrf(ap_login.data)
     ap_dash = approver.post(
         "/login",
-        data={"csrf_token": ap_csrf, "username": "approver1", "password": "PepApprover1!2026"},
+        data={"csrf_token": ap_csrf, "username": "approver1", "password": TestingConfig.DEMO_APPROVER1_PASSWORD},
         follow_redirects=True,
     )
     assert b"Finance Approval Queue" in ap_dash.data

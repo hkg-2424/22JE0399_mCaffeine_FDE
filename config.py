@@ -1,11 +1,23 @@
 """Application configuration loaded from environment variables."""
 
 import os
+from urllib.parse import urlparse
 from pathlib import Path
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
+
+
+def normalize_supabase_url(raw_url: str | None) -> str:
+    """Extract base Supabase project origin even if /rest/v1 or /storage/v1 was pasted."""
+    url = (raw_url or "").strip().rstrip("/")
+    if not url:
+        return ""
+    parsed = urlparse(url)
+    if parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return url
 
 
 def normalize_database_url(raw_url: str | None) -> str:
@@ -49,7 +61,7 @@ class Config:
     STORAGE_BACKEND = os.environ.get(
         "STORAGE_BACKEND", "supabase" if IS_PRODUCTION else "local"
     ).lower()
-    SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
+    SUPABASE_URL = normalize_supabase_url(os.environ.get("SUPABASE_URL"))
     SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
     SUPABASE_STORAGE_BUCKET = os.environ.get("SUPABASE_STORAGE_BUCKET", "purchase-orders")
     SIGNED_URL_TTL_SECONDS = int(os.environ.get("SIGNED_URL_TTL_SECONDS", "300"))
@@ -68,7 +80,7 @@ class Config:
 
 
 class TestingConfig(Config):
-    """Configuration for automated pytest runs."""
+    """Configuration for automated pytest runs (isolated from local .env)."""
 
     TESTING = True
     IS_PRODUCTION = False
@@ -77,3 +89,7 @@ class TestingConfig(Config):
     WTF_CSRF_ENABLED = True
     STORAGE_BACKEND = "local"
     BCRYPT_ROUNDS = 4
+    DEMO_CREATOR1_PASSWORD = "TestCreator1!2026"
+    DEMO_CREATOR2_PASSWORD = "TestCreator2!2026"
+    DEMO_APPROVER1_PASSWORD = "TestApprover1!2026"
+    DEMO_LEAD1_PASSWORD = "TestLead1!2026"

@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from flask import current_app
@@ -26,7 +27,13 @@ class StorageService:
 
     def __init__(self, config: Any) -> None:
         self.backend = str(_cfg_get(config, "STORAGE_BACKEND", "local")).lower()
-        self.supabase_url = str(_cfg_get(config, "SUPABASE_URL", "")).rstrip("/")
+        raw_sb_url = str(_cfg_get(config, "SUPABASE_URL", "")).strip().rstrip("/")
+        parsed_sb = urlparse(raw_sb_url)
+        self.supabase_url = (
+            f"{parsed_sb.scheme}://{parsed_sb.netloc}"
+            if parsed_sb.scheme and parsed_sb.netloc
+            else raw_sb_url
+        )
         self.service_key = str(_cfg_get(config, "SUPABASE_SERVICE_ROLE_KEY", ""))
         self.bucket = str(_cfg_get(config, "SUPABASE_STORAGE_BUCKET", "purchase-orders"))
         self.signed_ttl = int(_cfg_get(config, "SIGNED_URL_TTL_SECONDS", 300))

@@ -99,3 +99,12 @@ def test_storage_service_reads_flask_config_dict(app):
     assert svc.service_key == "key-123"
     assert svc.bucket == "purchase-orders"
     assert svc.signed_ttl == 180
+
+
+def test_storage_service_normalizes_rest_path_from_supabase_url(app):
+    from config import normalize_supabase_url
+
+    assert normalize_supabase_url("https://proj.supabase.co/rest/v1/") == "https://proj.supabase.co"
+    app.config["SUPABASE_URL"] = "https://proj.supabase.co/rest/v1"
+    svc = StorageService(app.config)
+    assert svc.supabase_url == "https://proj.supabase.co"

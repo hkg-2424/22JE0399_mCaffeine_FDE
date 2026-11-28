@@ -134,7 +134,12 @@ export function AppShell({
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between p-3">
       <div className="space-y-4">
-        <div className="flex items-center justify-between px-1.5 py-1">
+        <div
+          className={cn(
+            "flex py-1",
+            collapsed ? "flex-col items-center gap-2" : "items-center justify-between px-1.5"
+          )}
+        >
           <Link to="/dashboard" className="flex items-center gap-2.5 overflow-hidden">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--primary)] text-[var(--primary-fg)] shadow-xs">
               <Coffee className="h-4.5 w-4.5" />
@@ -153,7 +158,7 @@ export function AppShell({
           <button
             type="button"
             onClick={() => setCollapsed((c) => !c)}
-            className="hidden lg:inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--surface)] hover:text-[var(--text)] cursor-pointer"
+            className="hidden lg:inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--surface)] hover:text-[var(--text)] cursor-pointer"
             title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
             {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
@@ -202,7 +207,8 @@ export function AppShell({
                 onClick={() => handleNavClick(item.id)}
                 title={item.label}
                 className={cn(
-                  "flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-sm font-medium transition-all cursor-pointer",
+                  "flex w-full items-center rounded-lg py-2 text-sm font-medium transition-all cursor-pointer",
+                  collapsed ? "justify-center px-0" : "justify-between px-2.5",
                   isActive
                     ? "bg-[var(--surface)] text-[var(--text)] shadow-xs border border-[var(--border)]"
                     : "text-[var(--text-muted)] hover:bg-[var(--surface)]/60 hover:text-[var(--text)]"
@@ -226,7 +232,7 @@ export function AppShell({
 
         {user && (
           <div className={cn("rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5", collapsed && "p-1.5")}>
-            <div className="flex items-center gap-2.5">
+            <div className={cn("flex items-center", collapsed ? "justify-center" : "gap-2.5")}>
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-xs font-bold uppercase text-[var(--primary)] dark:text-[var(--accent)]">
                 {user.username.slice(0, 2)}
               </div>
